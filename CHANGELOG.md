@@ -2,6 +2,35 @@
 
 Histórico de mudanças importantes do projeto. Padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [2.3.0] — 2026-07-18
+
+Onda de robustez no celular: dois bugs de uso real reportados durante a compra.
+
+### Corrigido
+- **Perda de progresso no Mercado durante a compra.** Quando o navegador do celular descartava a aba (tela bloqueando/desbloqueando) e recarregava, o app **sempre voltava pra Home** em vez da tela do Mercado — porque o `init()` chamava `showTela("home")` e isso sobrescrevia `telaAtiva` **antes** de o código ler pra qual tela voltar. Ao reentrar no Mercado pelo botão, o `irParaMercado()` **zerava todos os itens já marcados**, perdendo o carrinho. Agora o reload restaura a tela do Mercado direto e o carrinho é preservado. (O `localStorage` já salvava a cada toque; o furo era o roteamento no load, não a persistência.)
+- **Reentrar no Mercado virou "retomar", não "recomeçar".** `irParaMercado()` agora é **não-destrutivo**: só inicializa itens sem estado e preserva o progresso existente (`feito`/`naoTem`). O estado só é zerado de fato ao **finalizar** a compra. A vista (setores expandidos) só reseta numa compra nova sem progresso.
+- **Busca "grudava" o foco e reabria o teclado sozinha.** Depois de usar a barra de pesquisa e sair sem concluir, o input mantinha o foco; ao tocar num item pra adicionar/remover, o teclado reabria sozinho. Causa: os handlers de item dão `e.preventDefault()` no `touchend` (evita clique-fantasma), o que **suprime o blur natural** ao tocar fora. Agora toda interação com item chama `blurBuscaAtiva()`, tirando o foco da busca explicitamente. Também dá `blur` ao trocar de tela.
+
+### Adicionado
+- **Screen Wake Lock no Mercado** (`navigator.wakeLock`): segura a tela ligada enquanto você está comprando, evitando o ciclo bloqueia/desbloqueia que fazia a aba ser descartada e recarregada. Repede o lock ao voltar pro app (o SO libera quando a aba fica oculta). Silencioso onde não há suporte (fallback seguro).
+
+## [2.2.0] — 2026-06-17
+
+Importar lista do WhatsApp como lista própria + guarnições por pessoa no Cardápio.
+
+### Adicionado
+- **Importar do WhatsApp** na Home: cola um texto e ele vira uma **lista livre nomeável e salvável** (aparece em "Listas salvas"). Antes a lógica de colar existia mas não tinha botão na interface.
+- Botão **"📋 colar"** no header da Lista: adiciona (append) itens colados na lista aberta, sem resetar o que já estava.
+- **Renomear lista**: o título da Lista virou clicável (toque pra renomear) — vale pra qualquer lista.
+- **Tag `📋 importado`** (pill azul) e **fundo azul claro** nos itens que vieram de uma importação/colagem — no mesmo esquema visual da tag de Lembrados (📥).
+- Cardápio: **guarnições por pessoa** na vista "Por semana" — refogado da Ce + salada do Vini, com bloco único "guarnições da semana" (Onda 5). Lê a nova coluna `Papel` do cardápio, com fallback pro formato antigo.
+
+### Corrigido
+- Parser de importação tratava **cabeçalhos de setor** do WhatsApp (`*Hortifruti*`, `*Açougue*`) como itens, criando itens-fantasma ao reimportar o próprio export. Agora cabeçalhos `*Texto*` são ignorados.
+
+### Backend (planilha)
+- ⚠️ Guarnições por pessoa exigem rodar o `sincronizar-cardapio.gs` novo na planilha e **republicar o CSV do Cardápio** (nova coluna `Papel`). Sem isso, a vista cai no comportamento antigo (salada por categoria).
+
 ## [2.1.0] — 2026-05-29
 
 Refinamento UX e nova lógica de filtragem com tag `manual`.

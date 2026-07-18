@@ -476,7 +476,7 @@ var APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbx661DRIobZg_fTFQ
 var APPS_SCRIPT_TOKEN = "mlist-x9k2-2026";
 
 // Versão do app — mostrada no rodapé da Home
-var APP_VERSION = "2.2.0";
+var APP_VERSION = "2.3.0";
 
 // Helpers de chamada ao Apps Script
 function apiGet(action, params){
@@ -652,6 +652,42 @@ function esc(s){ return String(s||"").replace(/&/g,'&amp;').replace(/"/g,'&quot;
 function chave(n){ return String(n||"").replace(/[^a-zA-Z0-9]/g,'_'); }
 function pad2(n){ return n<10?'0'+n:''+n; }
 
+// Tira o foco de um campo de busca focado. Necessário porque os handlers de
+// item dão e.preventDefault() no touchend (evita clique-fantasma), o que também
+// suprime o blur natural — sem isso a busca fica com foco preso e o teclado
+// reabre sozinho ao mexer num item. Chamado em toda interação com item.
+function blurBuscaAtiva(){
+  try {
+    var a = document.activeElement;
+    if(a && a.classList && a.classList.contains("search-input")) a.blur();
+  } catch(e){}
+}
+
+// ============================================================
+// SCREEN WAKE LOCK (segura a tela ligada no Mercado)
+// Evita o ciclo bloqueia/desbloqueia que fazia o navegador mobile
+// descartar a aba e recarregar no meio da compra.
+// ============================================================
+var _wakeLock = null;
+function pedirWakeLock(){
+  if(!("wakeLock" in navigator)) return;
+  try {
+    navigator.wakeLock.request("screen").then(function(wl){
+      _wakeLock = wl;
+      wl.addEventListener("release", function(){ _wakeLock = null; });
+    }).catch(function(){ /* silencioso: bateria baixa, sem permissão, etc. */ });
+  } catch(e){}
+}
+function liberarWakeLock(){
+  try { if(_wakeLock){ _wakeLock.release(); _wakeLock = null; } } catch(e){}
+}
+// O SO libera o wake lock quando a aba fica oculta; ao voltar pro Mercado, repede.
+document.addEventListener("visibilitychange", function(){
+  if(document.visibilityState === "visible" && STATE.telaAtiva === "mercado" && !_wakeLock){
+    pedirWakeLock();
+  }
+});
+
 function todosItens(){
   return DADOS.itens.concat(STATE.itensCustom);
 }
@@ -693,13 +729,16 @@ function showTela(nome){
     var el = document.getElementById("tela-" + t);
     if(el) el.style.display = (t === nome) ? "block" : "none";
   });
+  // Wake lock: segura a tela ligada só no Mercado; libera ao sair.
+  if(nome === "mercado") pedirWakeLock();
+  else liberarWakeLock();
   STATE.telaAtiva = nome;
   salvarEstado();
   window.scrollTo(0, 0);
   // Limpa todos os campos de busca ao trocar de tela (não mantém filtro stale)
   ["busca","busca-inbox","busca-mercado","busca-cardapio"].forEach(function(id){
     var el = document.getElementById(id);
-    if(el) el.value = "";
+    if(el){ el.value = ""; if(el === document.activeElement) el.blur(); }
   });
 }
 
@@ -993,6 +1032,7 @@ function adicionarNovo(){
 }
 
 function toggleSelecaoLista(nome){
+  blurBuscaAtiva();
   if(!STATE.lista[nome]) STATE.lista[nome] = { qty: 1, checked: false, fromPratos: [] };
   STATE.lista[nome].checked = !STATE.lista[nome].checked;
   if(!STATE.lista[nome].checked) STATE.lista[nome].qty = 1;
@@ -1001,6 +1041,7 @@ function toggleSelecaoLista(nome){
 }
 
 function changeQty(nome, d){
+  blurBuscaAtiva();
   if(!STATE.lista[nome]) STATE.lista[nome] = { qty: 1, checked: true, fromPratos: [] };
   STATE.lista[nome].qty = Math.max(1, STATE.lista[nome].qty + d);
   salvarEstado();
@@ -1291,14 +1332,19 @@ function irParaMercado(){
     return STATE.lista[nm] && STATE.lista[nm].checked;
   });
   if(!sel.length){ alert("Nenhum item na lista."); return; }
-  // Reset estado mercado
+  // NÃO-DESTRUTIVO: só inicializa itens sem estado. Se já há progresso
+  // (carrinho em andamento), preserva — reentrar no Mercado vira "retomar",
+  // não "recomeçar". O estado é zerado de fato só ao finalizar a compra.
+  var temProgresso = sel.some(function(it){
+    var m = STATE.mercado[itemNome(it)];
+    return m && (m.feito || m.naoTem);
+  });
   sel.forEach(function(it){
     var nm = itemNome(it);
     if(!STATE.mercado[nm]) STATE.mercado[nm] = { feito: false, naoTem: false };
-    STATE.mercado[nm].feito = false;
-    STATE.mercado[nm].naoTem = false;
   });
-  STATE.colapsado = {};
+  // Só reseta a vista (setores expandidos) numa compra nova, sem progresso.
+  if(!temProgresso) STATE.colapsado = {};
   var data = new Date().toLocaleDateString("pt-BR");
   document.getElementById("mercado-sub").textContent = sel.length + " itens · " + data;
   document.getElementById("busca-mercado").value = "";
@@ -1515,6 +1561,7 @@ function mkResItemCatalogo(it){
 }
 
 function adicionarDoCatalogo(nome){
+  blurBuscaAtiva();
   if(!STATE.lista[nome]) STATE.lista[nome] = { qty: 1, checked: true, fromPratos: [] };
   else STATE.lista[nome].checked = true;
   STATE.mercado[nome] = { feito: false, naoTem: false };
@@ -1578,6 +1625,7 @@ function handleMercadoClick(e, el){
 }
 
 function toggleFeito(nome){
+  blurBuscaAtiva();
   if(!STATE.mercado[nome]) STATE.mercado[nome] = { feito: false, naoTem: false };
   STATE.mercado[nome].feito = !STATE.mercado[nome].feito;
   salvarEstado();
@@ -1585,6 +1633,7 @@ function toggleFeito(nome){
 }
 
 function toggleNaoTem(nome){
+  blurBuscaAtiva();
   if(!STATE.mercado[nome]) STATE.mercado[nome] = { feito: false, naoTem: false };
   STATE.mercado[nome].naoTem = true;
   STATE.mercado[nome].feito = false;
@@ -1593,6 +1642,7 @@ function toggleNaoTem(nome){
 }
 
 function voltarDaNaoTem(nome){
+  blurBuscaAtiva();
   if(!STATE.mercado[nome]) return;
   STATE.mercado[nome].naoTem = false;
   salvarEstado();
@@ -2361,6 +2411,7 @@ function renderInboxScreen(){
 }
 
 function alterarQtyInbox(id, delta){
+  blurBuscaAtiva();
   var item = STATE.inbox.find(function(x){ return x.id === id; });
   if(!item) return;
   item.qty = Math.max(1, (item.qty || 1) + delta);
@@ -2394,6 +2445,7 @@ function limparTodosLembrados(){
 }
 
 function addAoLembradosDoCatalogo(nome){
+  blurBuscaAtiva();
   // Otimista: já atualiza no STATE sincronamente, render imediato. API em background.
   adicionarItemAInbox(nome);
   document.getElementById("busca-inbox").value = "";
@@ -2710,6 +2762,10 @@ function perguntarRetomar(){
 // ============================================================
 function init(){
   carregarEstado();
+  // Captura a tela salva ANTES de showTela("home") sobrescrever telaAtiva.
+  // Sem isso, o reload sempre caía na Home e o usuário reentrava no Mercado
+  // pelo botão, o que zerava o carrinho.
+  var telaRestaurada = STATE.telaAtiva || "home";
   if(!STATE.perfil) document.getElementById("perfil-overlay").classList.add("open");
   atualizarIndicadorPerfil();
   // Mostra Home logo (mesmo antes de carregar dados)
@@ -2721,7 +2777,7 @@ function init(){
       renderHome();
     });
     renderCardapio();
-    var telaInicial = STATE.telaAtiva || "home";
+    var telaInicial = telaRestaurada;
     var tempoSemEditar = STATE.ultimaEdicao ? (Date.now() - STATE.ultimaEdicao) : 0;
     var SEIS_HORAS = 6 * 60 * 60 * 1000;
     // Se passou mais de 6h sem edição E tem sessão em andamento, pergunta se retoma
