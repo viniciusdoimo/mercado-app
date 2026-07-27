@@ -2,6 +2,18 @@
 
 Histórico de mudanças importantes do projeto. Padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [2.3.1] — 2026-07-27
+
+Hotfix: app travava carregando infinitamente ao entrar no Cardápio/Compra, e Listas/Inbox/Histórico não salvavam nada.
+
+### Corrigido
+- **Link de publicação do Sheets morto (HTTP 410).** A publicação "Publicar na Web" da planilha `Mercado` tinha sido interrompida, então os 4 CSVs do catálogo (Itens, Pratos, Receitas, Cardápio) voltavam 410 — a tela de Cardápio ficava presa em "carregando dados..." pra sempre. Republicada a planilha (gerou um link novo) e atualizado `CSV_URLS` no `index.html` pro novo link.
+- **Backend do Apps Script sem implantação ativa.** O projeto "Mercado Backend" nunca tinha uma implantação Web App ativa (ou foi apagada) — a URL antiga usada pelo app dava "arquivo não existe", então salvar/carregar Listas, Inbox e Histórico falhava silenciosamente (`Failed to fetch`). Criada uma implantação nova (executar como Eu, acesso Qualquer pessoa) e atualizado `APPS_SCRIPT_URL` no `index.html` pra URL nova.
+
+### Observação
+- Se a planilha for republicada de novo no futuro, o Google gera um link **novo** (`2PACX-...` muda) — é preciso atualizar `CSV_URLS` no código, não só republicar.
+- Se o Apps Script precisar de nova implantação no futuro, prefira **editar a implantação existente** (Implantar → Gerenciar implantações → Editar → Nova versão) em vez de criar uma do zero, pra manter a mesma URL e não precisar mexer no código.
+
 ## [2.3.0] — 2026-07-18
 
 Onda de robustez no celular: dois bugs de uso real reportados durante a compra.
