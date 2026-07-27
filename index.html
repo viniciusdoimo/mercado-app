@@ -476,7 +476,7 @@ var APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw7dA8uPh5Gi7AG8-
 var APPS_SCRIPT_TOKEN = "mlist-x9k2-2026";
 
 // Versão do app — mostrada no rodapé da Home
-var APP_VERSION = "2.3.1";
+var APP_VERSION = "2.3.2";
 
 // Helpers de chamada ao Apps Script
 function apiGet(action, params){
@@ -526,7 +526,7 @@ var ORDEM_SETORES = [
   "Limpeza", "Utilidades & Embalagens", "Cuidados Pessoais", "Pet", "Outros"
 ];
 
-var CACHE_KEY = "mercado_dados_v1";
+var CACHE_KEY = "mercado_dados_v2"; // bump p/ invalidar cache de usuários com o item-fantasma (v2.3.2)
 var STATE_KEY = "mercado_estado_v1";
 
 // ============================================================
@@ -595,7 +595,11 @@ function parseCSV(text){
   var headers = rows[0].map(function(h){ return h.trim(); });
   var data = [];
   for(var r = 1; r < rows.length; r++){
-    if(rows[r].length === 1 && rows[r][0] === "") continue;
+    // Pula linha totalmente em branco (qualquer nº de colunas) — o Sheets às vezes
+    // exporta uma linha vazia no fim do CSV com todas as células vazias, e isso
+    // gerava um item-fantasma sem nome que quebrava toLowerCase() na busca.
+    var linhaVazia = rows[r].every(function(v){ return (v || "").trim() === ""; });
+    if(linhaVazia) continue;
     var obj = {};
     headers.forEach(function(h, idx){ obj[h] = (rows[r][idx] || "").trim(); });
     data.push(obj);
@@ -636,7 +640,9 @@ function carregarDados(forceRefresh){
     fetchCSV(CSV_URLS.cardapio, "Cardápio")
   ]).then(function(results){
     DADOS = {
-      itens: results[0],
+      // Filtra itens sem nome (linha em branco que sobrou no CSV) — defesa extra
+      // além do parseCSV, pra nunca aparecer um item-fantasma no Catálogo.
+      itens: results[0].filter(function(it){ return (it["Nome do Item"] || "").trim(); }),
       pratos: results[1],
       receitas: results[2],
       cardapio: results[3]
@@ -710,7 +716,9 @@ function getCortesDoItem(item){
 }
 
 function itemNome(it){
-  return it["Nome do Item"] || it.nome;
+  // Guarda de segurança: nunca retorna undefined (quebraria .toLowerCase() em
+  // toda tela de busca caso algum item malformado escape do parseCSV).
+  return it["Nome do Item"] || it.nome || "";
 }
 
 function itemSetor(it){

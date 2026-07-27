@@ -2,6 +2,17 @@
 
 Histórico de mudanças importantes do projeto. Padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [2.3.2] — 2026-07-27
+
+Hotfix: a busca (Lista, Mercado, Inbox) parou de funcionar completamente — digitar qualquer letra não filtrava nada e também não oferecia a opção de adicionar item novo.
+
+### Corrigido
+- **Item-fantasma sem nome travava toda busca.** A planilha `Mercado` republicada (fix da v2.3.1) passou a exportar uma linha em branco no fim do CSV de Itens (todas as células vazias). O `parseCSV` só pulava linha vazia de 1 coluna só, então essa linha virava um item com `"Nome do Item": ""`. Assim que o usuário digitava qualquer coisa na busca, `itemNome(it).toLowerCase()` quebrava nesse item (nome vazio → `undefined`), lançando uma exceção no meio do `renderLista`/`renderMercado`/render do Inbox — a função parava ali, então a tela nunca chegava a filtrar nem a mostrar o botão "+ adicionar". Com busca vazia funcionava normal (curto-circuito do `||` evitava o `.toLowerCase()`), por isso o bug só aparecia ao digitar.
+- Fix em 3 camadas: `parseCSV` agora pula qualquer linha 100% em branco (não só linha de 1 coluna); `itemNome()` nunca mais retorna `undefined` (fallback `""`); `carregarDados` filtra itens sem nome antes de guardar em `DADOS`. `CACHE_KEY` bumped (`v1`→`v2`) pra descartar o cache de 7 dias que já tinha essa linha fantasma guardada.
+
+### Observação
+- A causa raiz é uma linha vazia sobrando na aba `Itens` da planilha (efeito colateral da republicação da v2.3.1) — o código agora tolera isso, mas vale checar/limpar a aba `Itens` na planilha se quiser confirmar a origem.
+
 ## [2.3.1] — 2026-07-27
 
 Hotfix: app travava carregando infinitamente ao entrar no Cardápio/Compra, e Listas/Inbox/Histórico não salvavam nada.
