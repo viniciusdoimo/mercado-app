@@ -211,6 +211,11 @@
   /* Loading overlay (modal de espera) */
   .load-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:400;align-items:center;justify-content:center;}
   .load-overlay.open{display:flex;}
+  .toast{position:fixed;left:50%;bottom:88px;transform:translateX(-50%) translateY(8px);z-index:450;
+    background:rgba(24,24,24,.94);color:#FFF;font-family:'DM Sans',sans-serif;font-size:13px;
+    padding:10px 18px;border-radius:20px;opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;
+    max-width:80vw;text-align:center;}
+  .toast.open{opacity:1;transform:translateX(-50%) translateY(0);}
   .load-box{background:var(--surface);border-radius:var(--radius);padding:20px 28px;display:flex;flex-direction:column;align-items:center;gap:12px;min-width:160px;}
   .load-msg{font-size:13px;color:var(--text2);font-family:'DM Sans',sans-serif;text-align:center;}
   .spinner{width:32px;height:32px;border:3px solid var(--border);border-top-color:var(--text);border-radius:50%;animation:spin 1s linear infinite;}
@@ -306,6 +311,9 @@
     <div class="load-msg" id="load-msg">Aguarde…</div>
   </div>
 </div>
+
+<!-- ============ TOAST (confirmação rápida) ============ -->
+<div class="toast" id="toast"></div>
 
 <!-- ============ MODAL DE INPUT (nome + checkbox opcional) ============ -->
 <div class="perfil-overlay" id="input-overlay">
@@ -411,7 +419,8 @@
     <div class="footer-info" id="lista-info"></div>
     <div class="footer-btns">
       <button class="btn btn-ghost" onclick="voltarParaHome()">← home</button>
-      <button class="btn btn-ghost" onclick="salvarESair()" title="Salvar lista e voltar">💾 salvar</button>
+      <button class="btn btn-ghost" onclick="salvarSemSair()" title="Salvar e continuar montando a lista">💾 salvar</button>
+      <button class="btn btn-ghost" onclick="salvarESair()" title="Salvar a lista e voltar pra Home">💾 salvar e sair</button>
       <button class="btn btn-primary" onclick="irParaMercado()">Mercado →</button>
     </div>
   </div>
@@ -476,9 +485,32 @@ var APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw7dA8uPh5Gi7AG8-
 var APPS_SCRIPT_TOKEN = "mlist-x9k2-2026";
 
 // Versão do app — mostrada no rodapé da Home
-var APP_VERSION = "2.3.2";
+var APP_VERSION = "2.4.0";
+
+// Teto de espera das chamadas ao Apps Script. O backend é lento (cold start de
+// ~10s é normal), mas sem teto o app fica "carregando pra sempre" quando ele
+// cai — e aí o usuário clica de novo, o que já gerou lista duplicada (v2.4.0).
+var API_TIMEOUT_MS = 30000;
 
 // Helpers de chamada ao Apps Script
+function _fetchComTimeout(url, opts){
+  opts = opts || {};
+  var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+  var estourou = false;
+  var timer = setTimeout(function(){
+    estourou = true;
+    if(ctrl) ctrl.abort();
+  }, API_TIMEOUT_MS);
+  if(ctrl) opts.signal = ctrl.signal;
+  return fetch(url, opts).then(function(r){
+    clearTimeout(timer);
+    return r;
+  }, function(err){
+    clearTimeout(timer);
+    throw estourou ? new Error("tempo_esgotado") : err;
+  });
+}
+
 function apiGet(action, params){
   var url = APPS_SCRIPT_URL + "?action=" + encodeURIComponent(action) + "&token=" + encodeURIComponent(APPS_SCRIPT_TOKEN);
   if(params){
@@ -486,7 +518,7 @@ function apiGet(action, params){
       url += "&" + encodeURIComponent(k) + "=" + encodeURIComponent(params[k]);
     });
   }
-  return fetch(url, { cache: "no-store", redirect: "follow" }).then(function(r){
+  return _fetchComTimeout(url, { cache: "no-store", redirect: "follow" }).then(function(r){
     if(!r.ok) throw new Error("HTTP " + r.status);
     return r.json();
   }).then(function(data){
@@ -500,7 +532,7 @@ function apiPost(action, body){
   body.action = action;
   body.token = APPS_SCRIPT_TOKEN;
   // text/plain evita CORS preflight (simple request)
-  return fetch(APPS_SCRIPT_URL, {
+  return _fetchComTimeout(APPS_SCRIPT_URL, {
     method: "POST",
     redirect: "follow",
     headers: { "Content-Type": "text/plain;charset=utf-8" },
@@ -511,6 +543,32 @@ function apiPost(action, body){
   }).then(function(data){
     if(data && data.error) throw new Error(data.error);
     return data;
+  });
+}
+
+// Traduz erro técnico do backend em mensagem que o usuário entende.
+function msgErro(err, oQue){
+  var m = (err && err.message) || String(err || "");
+  if(m.indexOf("limite_atingido") >= 0)
+    return "Você já tem 5 listas salvas — esse é o limite.\n\nApague ou finalize uma lista na Home pra liberar espaço. Esta lista continua aberta aqui, nada foi perdido.";
+  if(m.indexOf("tempo_esgotado") >= 0)
+    return "O servidor demorou demais pra responder.\n\nSua lista continua aqui no aparelho — tente " + (oQue || "de novo") + " daqui a pouco.";
+  if(m.indexOf("Failed to fetch") >= 0 || m.indexOf("NetworkError") >= 0)
+    return "Sem conexão com o servidor.\n\nConfira a internet e tente de novo. Sua lista continua aqui no aparelho.";
+  if(m.indexOf("HTTP 404") >= 0)
+    return "O backend não respondeu (404).\n\nA implantação do Apps Script pode ter caído. Sua lista continua aqui no aparelho.";
+  return "Não deu pra " + (oQue || "concluir") + ": " + m;
+}
+
+// UUID v4 — id da lista nasce no cliente, então repetir o salvar vira UPDATE
+// da mesma lista em vez de criar uma nova linha na planilha.
+function novoId(){
+  if(typeof crypto !== "undefined" && crypto.randomUUID){
+    try { return crypto.randomUUID(); } catch(e){}
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function(c){
+    var r = Math.random()*16|0, v = (c === "x") ? r : ((r&0x3)|0x8);
+    return v.toString(16);
   });
 }
 
@@ -727,6 +785,19 @@ function itemSetor(it){
 
 function itemLocal(it){
   return it["Local em Casa"] || it.cat || "";
+}
+
+// Ordem fixa dos "Local em Casa" na tela Lista: primeira aparição no catálogo
+// completo (planilha + itens custom). Como não depende de quais itens estão
+// marcados, marcar/desmarcar nunca reordena as seções — elas ficam sempre nas
+// mesmas posições de quando o app abriu.
+function ordemCanonicaLocais(){
+  var vistos = {}, ordem = [];
+  todosItens().forEach(function(it){
+    var loc = itemLocal(it) || "Outros";
+    if(!vistos[loc]){ vistos[loc] = true; ordem.push(loc); }
+  });
+  return ordem;
 }
 
 // ============================================================
@@ -1115,11 +1186,20 @@ function renderLista(){
     // senão: não mostra (item incomum no contexto atual)
   });
   var mapaLocal = {};
-  var ordemLocais = [];
   noLista.forEach(function(it){
     var loc = itemLocal(it) || "Outros";
-    if(!mapaLocal[loc]){ mapaLocal[loc] = []; ordemLocais.push(loc); }
+    if(!mapaLocal[loc]) mapaLocal[loc] = [];
     mapaLocal[loc].push(it);
+  });
+  // A ordem das seções vem do catálogo INTEIRO, não dos itens marcados.
+  // Antes era a ordem de primeira aparição entre os marcados — então desmarcar
+  // o primeiro item de um local fazia a seção inteira pular de posição
+  // (v2.4.0: tinha 2 pães, tirou 1, e "Balcão" mudou de lugar).
+  var ordemLocais = ordemCanonicaLocais().filter(function(loc){ return mapaLocal[loc]; });
+  // Rede de segurança: local que por algum motivo não apareceu no catálogo
+  // entra no fim, em vez de sumir da tela.
+  Object.keys(mapaLocal).forEach(function(loc){
+    if(ordemLocais.indexOf(loc) < 0) ordemLocais.push(loc);
   });
   var html = "";
   var ehLivreVazia = STATE.tipoListaAtiva === "livre" && !noLista.length && !emBusca;
@@ -2017,6 +2097,16 @@ function comLoading(msg, promise){
   return promise.finally(esconderLoading);
 }
 
+var _toastTimer = null;
+function toast(msg){
+  var el = document.getElementById("toast");
+  if(!el) return;
+  el.textContent = msg;
+  el.classList.add("open");
+  clearTimeout(_toastTimer);
+  _toastTimer = setTimeout(function(){ el.classList.remove("open"); }, 1800);
+}
+
 // ============================================================
 // MODAL DE INPUT (nome + checkbox opcional)
 // pedir({titulo, texto, placeholder, valorPadrao, checkboxLabel, checkboxValor})
@@ -2129,8 +2219,21 @@ function _limparEstadoLista(){
   STATE.itensCustom = [];
 }
 
+// Salvamento em voo. Duas travas contra a duplicação que causou o bug da
+// v2.4.0 (5 linhas idênticas na planilha em 2 minutos):
+//   1. se já tem um save rodando, o segundo clique PEGA CARONA nele em vez de
+//      disparar outro POST;
+//   2. o id nasce aqui no cliente, então mesmo um POST reenviado depois de
+//      timeout cai no ramo de UPDATE do backend, nunca no de criar.
+var _saveEmVoo = null;
+
 function salvarListaAtiva(){
   if(!STATE.listaAtivaId && !STATE.tipoListaAtiva) return Promise.resolve();
+  if(_saveEmVoo) return _saveEmVoo;
+  if(!STATE.listaAtivaId){
+    STATE.listaAtivaId = novoId();
+    salvarEstado();
+  }
   var lista = {
     id: STATE.listaAtivaId,
     nome: STATE.nomeListaAtiva || (STATE.tipoListaAtiva + " — " + new Date().toLocaleDateString("pt-BR")),
@@ -2138,7 +2241,7 @@ function salvarListaAtiva(){
     autor: STATE.perfil || "?",
     estado: _estadoListaAtual()
   };
-  return apiPost("saveLista", { lista: lista }).then(function(resp){
+  _saveEmVoo = apiPost("saveLista", { lista: lista }).then(function(resp){
     if(resp.id){
       STATE.listaAtivaId = resp.id;
       // Atualiza cache local
@@ -2157,6 +2260,10 @@ function salvarListaAtiva(){
     }
     return resp;
   });
+  // Libera a trava quando termina (deu certo ou não), pra o próximo clique
+  // poder tentar de novo. Já com o id fixado, tentar de novo é UPDATE.
+  _saveEmVoo = _saveEmVoo["finally"](function(){ _saveEmVoo = null; });
+  return _saveEmVoo;
 }
 
 function deletarListaSalva(id){
@@ -2224,12 +2331,12 @@ function descartarListaAtiva(){
     ]
   }).then(function(ok){
     if(!ok) return;
-    if(STATE.listaAtivaId) deletarListaSalva(STATE.listaAtivaId);
-    STATE.listaAtivaId = null;
-    STATE.tipoListaAtiva = null;
-    STATE.nomeListaAtiva = "";
-    _limparEstadoLista();
-    _sairParaHome();
+    // Se a lista já existe na planilha, espera o backend confirmar antes de
+    // sair — senão ela vira uma vaga fantasma nas 5 disponíveis.
+    if(!STATE.listaAtivaId){ _sairParaHome(); return; }
+    comLoading("Descartando…", deletarListaSalva(STATE.listaAtivaId))
+      .then(_sairParaHome)
+      .catch(function(err){ alert(msgErro(err, "descartar a lista")); });
   });
 }
 
@@ -2245,7 +2352,11 @@ function voltarParaHome(){
       ]
     }).then(function(escolha){
       if(escolha === "salvar"){
-        salvarListaAtiva().then(_sairParaHome);
+        // Com loading (senão o usuário acha que travou e clica de novo) e com
+        // catch (senão a falha some calada e parece que o botão não faz nada).
+        comLoading("Salvando lista…", salvarListaAtiva())
+          .then(_sairParaHome)
+          .catch(function(err){ alert(msgErro(err, "salvar")); });
       } else if(escolha === "descartar"){
         _sairParaHome();
       }
@@ -2339,13 +2450,16 @@ function confirmarDeleteLista(id){
       { label: "Apagar", valor: true, estilo: "perigo" }
     ]
   }).then(function(ok){
-    if(ok){
-      // Otimista: remove da UI antes da API responder
-      STATE.listas = STATE.listas.filter(function(l){ return l.id !== id; });
-      salvarEstado();
+    if(!ok) return;
+    // NÃO-otimista de propósito: se a UI apaga antes de o backend confirmar, a
+    // lista some da tela mas continua ocupando uma das 5 vagas na planilha —
+    // e o próximo salvar morre com "limite_atingido" sem explicação (v2.4.0).
+    comLoading("Apagando…", deletarListaSalva(id)).then(function(){
       renderHome();
-      deletarListaSalva(id).catch(function(err){ console.warn("erro apagar:", err.message); });
-    }
+      toast("Lista apagada");
+    }).catch(function(err){
+      alert(msgErro(err, "apagar a lista") + "\n\nA lista continua salva — tente de novo.");
+    });
   });
 }
 
@@ -2607,7 +2721,19 @@ function salvarESair(){
   comLoading("Salvando lista…", salvarListaAtiva()).then(function(){
     _sairParaHome();
   }).catch(function(err){
-    alert("Erro ao salvar: " + (err.message || err));
+    // Falhou: NÃO sai da tela. A lista fica aberta pro usuário tentar de novo.
+    alert(msgErro(err, "salvar"));
+  });
+}
+
+// Só salva (fica na tela). Útil pra quem quer garantir o progresso no meio
+// da montagem da lista sem perder o lugar.
+function salvarSemSair(){
+  comLoading("Salvando lista…", salvarListaAtiva()).then(function(){
+    atualizarFooterLista();
+    toast("Lista salva ✓");
+  }).catch(function(err){
+    alert(msgErro(err, "salvar"));
   });
 }
 
@@ -2691,38 +2817,63 @@ function _executarFinalizacao(feitos, naoEnc, pendentes, pra_inbox){
     };
   });
 
-  var apiPromise = apiPost("finalizarLista", {
-    id: STATE.listaAtivaId,
-    dados: {
-      autor: STATE.perfil || "?",
-      tipo: STATE.tipoListaAtiva || "rapida",
-      nome: STATE.nomeListaAtiva || "",
-      duracao_min: 0,
-      qtd_comprados: feitos.length,
-      qtd_devolvidos_inbox: pendentes.length,
-      qtd_nao_encontrados: naoEnc.length,
-      cardapio: Object.keys(STATE.cardapioSel),
-      ids_comprados: idsComprados,
-      itens_pra_inbox: itensPraInbox,
-      resumo: {
-        comprados: feitos.map(function(it){ return itemNome(it); }),
-        nao_encontrados: naoEnc.map(function(it){ return itemNome(it); }),
-        pendentes: pendentes.map(function(it){ return itemNome(it); })
-      }
+  // Payload montado AGORA, síncrono: logo abaixo o reset otimista zera o STATE,
+  // e se estes campos fossem lidos lá dentro do .then chegariam vazios.
+  var dadosFinal = {
+    autor: STATE.perfil || "?",
+    tipo: STATE.tipoListaAtiva || "rapida",
+    nome: STATE.nomeListaAtiva || "",
+    duracao_min: 0,
+    qtd_comprados: feitos.length,
+    qtd_devolvidos_inbox: pendentes.length,
+    qtd_nao_encontrados: naoEnc.length,
+    cardapio: Object.keys(STATE.cardapioSel),
+    ids_comprados: idsComprados,
+    itens_pra_inbox: itensPraInbox,
+    resumo: {
+      comprados: feitos.map(function(it){ return itemNome(it); }),
+      nao_encontrados: naoEnc.map(function(it){ return itemNome(it); }),
+      pendentes: pendentes.map(function(it){ return itemNome(it); })
     }
-  });
+  };
 
-  // Background — não bloqueia UI
+  // Uma lista que nunca foi salva não tem id — e o backend recusa
+  // finalizarLista sem id. A compra sumia: não entrava no Histórico e os
+  // pendentes não voltavam pros Lembrados (por isso o Histórico parou em 05/26).
+  // Agora salva primeiro e finaliza com o id que voltar.
+  var idAtivo = STATE.listaAtivaId;
+  var apiPromise = (idAtivo
+      ? Promise.resolve(idAtivo)
+      : salvarListaAtiva().then(function(resp){
+          var idNovo = (resp && resp.id) || null;
+          // O save roda depois do reset otimista e reidrata a lista no STATE.
+          // Como a compra já foi fechada, desfaz isso pra ela não ressuscitar
+          // na Home.
+          STATE.listaAtivaId = null;
+          STATE.listas = STATE.listas.filter(function(l){ return l.id !== idNovo; });
+          salvarEstado();
+          return idNovo;
+        })
+    ).then(function(listaId){
+      if(!listaId) throw new Error("lista_sem_id");
+      return apiPost("finalizarLista", { id: listaId, dados: dadosFinal });
+    });
+
+  // Background — não bloqueia UI, mas agora AVISA se falhar: antes um erro aqui
+  // só ia pro console e a compra sumia em silêncio.
   apiPromise.then(function(){
     return Promise.all([carregarInbox(), carregarListas(), carregarHistorico()]);
   }).catch(function(err){
     console.warn("Erro ao finalizar:", err.message);
+    alert("A compra foi fechada aqui no aparelho, mas o servidor não confirmou.\n\n"
+      + msgErro(err, "registrar a compra")
+      + "\n\nO Histórico e os Lembrados podem não ter sido atualizados.");
   });
 
   // Reset local imediato (otimista)
   STATE.inbox = STATE.inbox.filter(function(it){ return idsComprados.indexOf(it.id) < 0; });
-  if(STATE.listaAtivaId){
-    STATE.listas = STATE.listas.filter(function(l){ return l.id !== STATE.listaAtivaId; });
+  if(idAtivo){
+    STATE.listas = STATE.listas.filter(function(l){ return l.id !== idAtivo; });
   }
   STATE.listaAtivaId = null;
   STATE.tipoListaAtiva = null;

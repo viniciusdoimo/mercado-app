@@ -2,6 +2,27 @@
 
 Histórico de mudanças importantes do projeto. Padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [2.4.0] — 2026-08-03
+
+Onda de robustez do salvamento. O usuário reportou que a lista **não salvava** — nem em "salvar", nem em "salvar e voltar pra Home" — depois de escolher os itens sem ir ao mercado na hora.
+
+### Corrigido
+- **Cada clique em salvar criava uma lista NOVA.** O `id` da lista só nascia no backend. Enquanto o POST não voltava (Apps Script leva ~10s), `STATE.listaAtivaId` continuava `null`, então todo clique seguinte mandava `id: null` e o `saveLista` inseria outra linha. Resultado real na planilha: **5 linhas idênticas criadas em 2 minutos**, e aí o 6º save morreu com `limite_atingido` (limite de 5 listas ativas) — que o usuário via como "não salva". O limite só é checado em `novaLista()`, na criação, não a cada save; por isso os duplicados passaram batido. Agora o id nasce no cliente (`novoId()`) **antes** do POST, e uma trava `_saveEmVoo` faz o clique repetido pegar carona no save em andamento em vez de disparar outro.
+- **"Salvar e voltar" falhava em silêncio.** `voltarParaHome()` chamava `salvarListaAtiva().then(_sairParaHome)` sem loading e sem `.catch` — se o backend recusasse, nada acontecia na tela e o botão parecia morto (era o que o usuário descrevia). Agora tem overlay de carregando e mensagem de erro.
+- **"Carregando pra sempre" quando o backend cai.** Os `fetch` não tinham teto de espera. Adicionado `API_TIMEOUT_MS` (30s) via `AbortController`; ao estourar, erro `tempo_esgotado` tratado.
+- **Erros técnicos vazando pra tela.** Nova `msgErro()` traduz `limite_atingido`, `tempo_esgotado`, `Failed to fetch` e `HTTP 404` em texto que explica o que fazer, sempre deixando claro que a lista continua salva no aparelho.
+- **Apagar lista era otimista demais.** A lista sumia da tela antes de o backend confirmar; se o delete falhasse, ela continuava ocupando uma das 5 vagas na planilha e o próximo save morria com `limite_atingido` sem explicação. Agora só some depois da confirmação — e o mesmo vale pro "Descartar lista".
+- **Finalizar compra numa lista nunca salva não registrava nada.** `_executarFinalizacao` mandava `id: null`, o backend recusava com `id_e_dados_required` e o erro só ia pro `console.warn`: a compra não entrava no Histórico e os itens pendentes não voltavam pros Lembrados (o Histórico estava parado em 29/05/2026). Agora salva a lista antes de finalizar, congela o payload antes do reset otimista e avisa na tela se o servidor não confirmar.
+- **Seção da tela Lista pulava de lugar ao desmarcar um item.** A ordem dos blocos de "Local em Casa" vinha da primeira aparição de cada local **entre os itens marcados**. Como vários locais aparecem em blocos não contíguos na aba `Itens` (`Geladeira` em 6 blocos, `Balcão - Prateleira` em 4, `Freezer` e `Gavetas - Pia` em 2), desmarcar o item que "abria" um local jogava a seção inteira pra outra posição — o caso reportado foi "tinha 2 pães, tirei 1 e o Balcão mudou de lugar". Agora `ordemCanonicaLocais()` deriva a ordem do catálogo completo, estável e independente do que está marcado.
+
+### Adicionado
+- **Botão "💾 salvar" que só salva** e mantém você na tela, separado do "💾 salvar e sair" que volta pra Home. Antes o único botão fazia as duas coisas.
+- **Toast de confirmação** ("Lista salva ✓", "Lista apagada") pras ações que agora não trocam de tela.
+
+### Backend (`apps-script.gs`)
+- `saveLista` passa a respeitar o `id` mandado pelo cliente (`lista.id || Utilities.getUuid()`). É o que fecha a idempotência: um POST reenviado depois de timeout cai no ramo de UPDATE em vez de criar linha nova.
+- ⚠️ Exige **nova versão da implantação** pra valer em produção (Implantar → Gerenciar implantações → Editar → Nova versão, pra manter a mesma URL).
+
 ## [2.3.2] — 2026-07-27
 
 Hotfix: a busca (Lista, Mercado, Inbox) parou de funcionar completamente — digitar qualquer letra não filtrava nada e também não oferecia a opção de adicionar item novo.
