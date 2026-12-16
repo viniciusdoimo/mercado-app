@@ -188,6 +188,13 @@
   .hist-item .hi-data{font-size:11px;color:var(--text3);font-family:'DM Mono',monospace;flex-shrink:0;}
 
   /* Modal de perfil — primeira abertura */
+  .item,.resultado-item{-webkit-touch-callout:none;-webkit-user-select:none;}
+  .corte-info{font-size:11px;color:var(--text3);font-weight:400;font-family:'DM Mono',monospace;}
+  #item-overlay{z-index:290;}
+  .mestra-campo{display:block;font-size:12px;color:var(--text3);margin:10px 0 4px;}
+  .mestra-input{width:100%;padding:10px 12px;font-size:15px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);color:var(--text);font-family:'DM Sans',sans-serif;box-sizing:border-box;}
+  .mestra-checks{display:flex;gap:18px;margin:12px 0 16px;font-size:14px;}
+  #item-overlay .perfil-modal{max-height:90vh;overflow:auto;}
   .perfil-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:300;align-items:center;justify-content:center;padding:20px;}
   .perfil-overlay.open{display:flex;}
   .perfil-modal{background:var(--surface);border-radius:16px;padding:24px;max-width:380px;width:100%;}
@@ -291,6 +298,13 @@
     <div id="home-listas-content"></div>
   </div>
 
+  <div class="home-section">
+    <h2>🗂️ Lista mestra</h2>
+    <button class="home-nova-btn" id="btn-mestra" style="width:100%;" onclick="irParaMestra()">
+      <span class="lb">Adicionar, editar ou excluir itens</span>
+    </button>
+  </div>
+
   <div class="home-section" id="home-historico-section">
     <h2>📊 Histórico recente</h2>
     <div id="home-historico-content" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);"></div>
@@ -316,6 +330,63 @@
     </div>
   </div>
   <div class="content" id="inbox-content"></div>
+</div>
+
+<!-- ============ TELA LISTA MESTRA ============ -->
+<div id="tela-mestra" style="display:none;">
+  <div class="header">
+    <div class="header-top">
+      <div>
+        <div class="header-title">Lista mestra</div>
+        <div class="header-sub" id="mestra-sub"></div>
+      </div>
+      <button class="btn-pular" onclick="voltarParaHome()">← home</button>
+    </div>
+    <div class="search-wrap">
+      <input type="search" class="search-input" id="busca-mestra" placeholder="Buscar item..." oninput="renderMestra()" autocomplete="off">
+      <button class="btn-add-new visible" onclick="abrirFormItem('')">+ Novo</button>
+    </div>
+  </div>
+  <div class="content" id="mestra-content"></div>
+</div>
+
+<!-- ============ TELA AGUARDANDO INTERNET ============ -->
+<div id="tela-aguardando" style="display:none;">
+  <div class="header">
+    <div class="header-top">
+      <div>
+        <div class="header-title">Aguardando Internet</div>
+        <div class="header-sub">comprou ou desistiu?</div>
+      </div>
+      <button class="btn-pular" onclick="voltarParaHome()">← home</button>
+    </div>
+  </div>
+  <div class="content" id="aguardando-content"></div>
+</div>
+
+<!-- ============ MODAL DE ITEM (lista mestra) ============ -->
+<div class="perfil-overlay" id="item-overlay">
+  <div class="perfil-modal">
+    <h2 id="item-titulo">Item</h2>
+    <label class="mestra-campo" for="item-nome">Nome</label>
+    <input class="mestra-input" id="item-nome" maxlength="80">
+    <label class="mestra-campo" for="item-local">Local em casa</label>
+    <select class="mestra-input" id="item-local" onchange="alternarNovo('local')"></select>
+    <input class="mestra-input" id="item-local-novo" placeholder="Novo local" style="display:none;margin-top:6px;">
+    <label class="mestra-campo" for="item-setor">Setor no mercado</label>
+    <select class="mestra-input" id="item-setor" onchange="alternarNovo('setor')"></select>
+    <input class="mestra-input" id="item-setor-novo" placeholder="Novo setor" style="display:none;margin-top:6px;">
+    <label class="mestra-campo" for="item-cortes">Cortes (só carnes, separados por vírgula)</label>
+    <input class="mestra-input" id="item-cortes" placeholder="Músculo, Patinho">
+    <div class="mestra-checks">
+      <label><input type="checkbox" id="item-semanal"> Semanal</label>
+      <label><input type="checkbox" id="item-mensal"> Mensal</label>
+    </div>
+    <div class="perfil-opcoes">
+      <button class="perfil-opt" id="item-salvar" style="border-color:var(--accent);background:var(--accent);color:var(--accent-fg);" onclick="salvarFormItem()">Salvar</button>
+      <button class="perfil-opt" onclick="fecharFormItem()">Cancelar</button>
+    </div>
+  </div>
 </div>
 
 <!-- ============ LOADING OVERLAY ============ -->
@@ -501,7 +572,7 @@ var APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw7dA8uPh5Gi7AG8-
 var APPS_SCRIPT_TOKEN = "mlist-x9k2-2026";
 
 // Versão do app — mostrada no rodapé da Home
-var APP_VERSION = "2.6.0";
+var APP_VERSION = "2.7.0";
 
 // Teto de espera das chamadas ao Apps Script. O backend é ERRÁTICO: medido em
 // 05/08/2026 na mesma janela de minutos — ping em 1,1s, deletes em 7-12s, um
@@ -770,12 +841,54 @@ function fmtPreco(v, un){
   if(!(n > 0)) return "";
   return "R$ " + n.toFixed(2).replace(".",",") + (un ? "/" + un : "");
 }
-function precoMedio(nm){
+// Coluna "Preço Cortes": "Músculo=36.99;Patinho=42.95". Sem o corte, vale a média do item.
+function precoMedio(nm, corte){
   var it = getItemByNome(nm);
-  return it ? fmtPreco(it["Preço Médio"], it["Unidade Preço"]) : "";
+  if(!it) return "";
+  if(corte){
+    var achou = "";
+    String(it["Preço Cortes"] || "").split(";").forEach(function(par){
+      var p = par.split("=");
+      if(p.length === 2 && p[0].trim().toLowerCase() === corte.toLowerCase()) achou = p[1].trim();
+    });
+    if(achou) return fmtPreco(achou, it["Unidade Preço"] || "kg");
+    if(it["Preço Cortes"]) return "";
+  }
+  return fmtPreco(it["Preço Médio"], it["Unidade Preço"]);
+}
+// Onde o item é comprado: um mercado só, ou um por corte com oferta.
+function mercadosDoItem(e){
+  if(!e) return [];
+  if(!e.movido && e.ofertas){
+    var v = [];
+    Object.keys(e.ofertas).forEach(function(c){ var m = e.ofertas[c].mercado; if(v.indexOf(m) < 0) v.push(m); });
+    if(v.length) return v;
+  }
+  return e.mercado ? [e.mercado] : [];
+}
+function ehInternet(x){ return String(x).toLowerCase() === "internet"; }
+// Corte marcado na aba atual: o escolhido à mão; senão o que tem oferta nela.
+function corteNaAba(e, cortes){
+  var atual = mercadoSelecionado(), sel = e.corteEscolhido || cortes[0];
+  if(!atual || !e.ofertas || e.corteManual) return sel;
+  if(e.ofertas[sel] && e.ofertas[sel].mercado === atual) return sel;
+  var aqui = cortes.filter(function(c){ return e.ofertas[c] && e.ofertas[c].mercado === atual; })[0];
+  return aqui || sel;
+}
+function infoCorte(nm, e, corte){
+  var partes = [], m = precoMedio(nm, corte), atual = mercadoSelecionado();
+  if(m) partes.push("média " + m);
+  var o = e.ofertas && e.ofertas[corte];
+  if(o && (!atual || o.mercado === atual)){
+    if(o.preco) partes.push('<b class="preco-esp">esperado ' + esc(o.preco) + '</b>' + (atual ? "" : " (" + esc(o.mercado) + ")"));
+  } else if(!e.ofertas){
+    var p = e.precos && e.precos[atual || e.mercado];
+    if(p && corte === (e.corteEscolhido || "")) partes.push('<b class="preco-esp">esperado ' + esc(p) + '</b>');
+  }
+  return partes.length ? '<span class="corte-info">' + partes.join(" · ") + '</span>' : "";
 }
 function htmlPreco(nm, mercado){
-  var partes = [], m = precoMedio(nm), e = STATE.lista[nm];
+  var e = STATE.lista[nm], partes = [], m = precoMedio(nm, e && e.corteEscolhido);
   if(m) partes.push("média " + m);
   // Esperado: preço do encarte, só no mercado que tem a oferta.
   var p = mercado && e && e.precos && e.precos[mercado];
@@ -789,10 +902,9 @@ function mercadosDaLista(){
     var e = STATE.lista[nm];
     if(!e || !e.checked) return;
     if(e.pulados){ e.mercado = e.pulados[0]; delete e.pulados; } // estado da v2.5.0
-    if(e.mercado && v.indexOf(e.mercado) < 0) v.push(e.mercado);
+    mercadosDoItem(e).forEach(function(m){ if(v.indexOf(m) < 0) v.push(m); });
   });
-  var ehNet = function(x){ return x.toLowerCase() === "internet"; };
-  return v.filter(function(x){ return !ehNet(x); }).concat(v.filter(ehNet));
+  return v.filter(function(x){ return !ehInternet(x); }).concat(v.filter(ehInternet));
 }
 function mercadoSelecionado(){
   return mercadosDaLista().indexOf(STATE.mercadoAtual) >= 0 ? STATE.mercadoAtual : "";
@@ -842,8 +954,12 @@ document.addEventListener("visibilitychange", function(){
   }
 });
 
+function ehExcluido(it){
+  var v = String(it["Excluído"] || "").trim().toLowerCase();
+  return !!v && v !== "não" && v !== "nao" && v !== "false";
+}
 function todosItens(){
-  return DADOS.itens.concat(STATE.itensCustom);
+  return DADOS.itens.filter(function(it){ return !ehExcluido(it); }).concat(STATE.itensCustom);
 }
 
 function getItemByNome(nome){
@@ -894,7 +1010,7 @@ function ordemCanonicaLocais(){
 // TROCAR DE TELA
 // ============================================================
 function showTela(nome){
-  ["home","inbox","cardapio","lista","mercado"].forEach(function(t){
+  ["home","inbox","cardapio","lista","mercado","mestra","aguardando"].forEach(function(t){
     var el = document.getElementById("tela-" + t);
     if(el) el.style.display = (t === nome) ? "block" : "none";
   });
@@ -1141,7 +1257,7 @@ function popularListaInicial(){
   });
 
   // 3. Integra itens da Inbox — items adicionados durante a semana
-  (STATE.inbox || []).forEach(function(inboxItem){
+  lembrados().forEach(function(inboxItem){
     var nome = inboxItem.item;
     if(!nome) return;
     var itemExistente = getItemByNome(nome);
@@ -1449,6 +1565,68 @@ function toggleRetrairLista(){
   renderLista();
 }
 
+// Toque e segura abre as opções do item; o toque simples segue igual.
+function ligarPressaoLonga(el, abrir){
+  var t = null, x = 0, y = 0;
+  function parar(){ clearTimeout(t); t = null; }
+  function disparar(){
+    if(el._longo) return;
+    parar(); el._longo = true; el.classList.remove("pressed");
+    if(navigator.vibrate){ try { navigator.vibrate(30); } catch(e){} }
+    abrir(el.dataset.nome);
+  }
+  el.addEventListener("touchstart", function(e){
+    el._longo = false; x = e.touches[0].clientX; y = e.touches[0].clientY;
+    if(e.target.closest("button,[data-corte-set],.qty-wrap")) return;
+    t = setTimeout(disparar, 550);
+  }, { passive: true });
+  el.addEventListener("touchmove", function(e){
+    if(Math.abs(e.touches[0].clientY - y) > 8 || Math.abs(e.touches[0].clientX - x) > 8) parar();
+  }, { passive: true });
+  el.addEventListener("touchend", parar);
+  el.addEventListener("touchcancel", parar);
+  el.addEventListener("contextmenu", function(e){ e.preventDefault(); disparar(); });
+}
+
+function menuItem(nome, noMercado){
+  blurBuscaAtiva();
+  var opcoes = [];
+  if(noMercado) opcoes.push({ label: "Mover para…", valor: "mover", estilo: "primario" });
+  opcoes.push({ label: "Editar item", valor: "editar" });
+  opcoes.push({ label: "Excluir item", valor: "excluir", estilo: "perigo" });
+  opcoes.push({ label: "Cancelar", valor: "" });
+  confirmar({ titulo: nome, texto: "", opcoes: opcoes }).then(function(v){
+    if(v === "mover") menuMover(nome);
+    else if(v === "editar") abrirFormItem(nome);
+    else if(v === "excluir") excluirDaMestra(nome);
+  });
+}
+
+function menuMover(nome){
+  var e = STATE.lista[nome];
+  if(!e) return;
+  var atuais = mercadosDoItem(e);
+  var opcoes = MERCADOS.filter(function(x){ return !(atuais.length === 1 && atuais[0] === x); })
+    .map(function(x){ return { label: x, valor: x }; });
+  if(atuais.length) opcoes.push({ label: "Sem mercado (aparece em todos)", valor: "-" });
+  opcoes.push({ label: "Cancelar", valor: "" });
+  confirmar({ titulo: "Mover para…", texto: nome, opcoes: opcoes }).then(function(v){
+    if(v) moverItem(nome, v === "-" ? "" : v);
+  });
+}
+
+function moverItem(nome, mercado){
+  var e = STATE.lista[nome];
+  if(!e) return;
+  if(mercado) e.mercado = mercado; else delete e.mercado;
+  e.movido = true;
+  if(STATE.mercado[nome]) STATE.mercado[nome].naoTem = false;
+  salvarEstado();
+  renderMercado();
+  toast(nome + " → " + (mercado || "sem mercado"));
+  agendarSaveSeFechado();
+}
+
 function bindListaEvents(){
   document.querySelectorAll("#lista-content [data-cat-sel]").forEach(function(el){
     el.addEventListener("click", function(){
@@ -1459,12 +1637,14 @@ function bindListaEvents(){
   });
   document.querySelectorAll("#lista-content .item").forEach(function(el){
     var sY, sX, mv;
+    ligarPressaoLonga(el, function(nome){ menuItem(nome, false); });
     el.addEventListener("touchstart", function(e){ sY = e.touches[0].clientY; sX = e.touches[0].clientX; mv = false; el.classList.add("pressed"); }, { passive: true });
     el.addEventListener("touchmove", function(e){
       if(Math.abs(e.touches[0].clientY - sY) > 8 || Math.abs(e.touches[0].clientX - sX) > 8){ mv = true; el.classList.remove("pressed"); }
     }, { passive: true });
     el.addEventListener("touchend", function(e){
       el.classList.remove("pressed");
+      if(el._longo){ e.preventDefault(); return; }
       if(mv) return;
       var btn = e.target.closest("[data-qty]");
       if(btn){ e.preventDefault(); changeQty(btn.dataset.qty, parseInt(btn.dataset.d)); return; }
@@ -1475,6 +1655,7 @@ function bindListaEvents(){
       requestAnimationFrame(function(){ window.scrollTo(0, sc); });
     });
     el.addEventListener("click", function(e){
+      if(el._longo){ el._longo = false; return; }
       var btn = e.target.closest("[data-qty]");
       if(btn){ changeQty(btn.dataset.qty, parseInt(btn.dataset.d)); return; }
       if(e.target.closest(".qty-wrap")) return;
@@ -1601,10 +1782,10 @@ function renderMercado(){
   var visiveis = listaAtiva.filter(function(it){
     var nm = itemNome(it), m = STATE.mercado[nm];
     if(emBusca || !atual) return true;
-    var alvo = STATE.lista[nm].mercado;
+    var alvos = mercadosDoItem(STATE.lista[nm]);
     if(m && m.naoTem) return mercados.length ? !!STATE.verNaoAchados : true;
     if(m && m.feito && m.onde) return m.onde === atual;
-    return !alvo || alvo === atual;
+    return !alvos.length || alvos.indexOf(atual) >= 0;
   });
   // Quantos não achados existem (mesmo escondidos), pro botão.
   var qtdNaoAchados = listaAtiva.filter(function(it){ var m = STATE.mercado[itemNome(it)]; return m && m.naoTem; }).length;
@@ -1647,11 +1828,13 @@ function renderMercado(){
         +(STATE.verNaoAchados?'Esconder':'Mostrar')+' não achados ('+qtdNaoAchados+')</button>';
     }
   }
-  if(!emBusca && !pend.length && !naotm.length && !cart.length){
-    html += '<div class="empty" style="padding:40px 20px 16px;">Lista vazia 🛒</div>';
-  } else if(!emBusca && !pend.length && !naotm.length){
-    html += '<div class="empty" style="padding:32px 20px 8px;">Tudo no carrinho! 🎉</div>';
-  } else {
+  // Sem pendente, o que foi pego continua visível pra conferir e alterar.
+  var escondidos = (atual && !STATE.verNaoAchados) ? qtdNaoAchados : 0;
+  if(!emBusca && !pend.length && !naotm.length){
+    if(escondidos) html += '<div class="empty" style="padding:32px 20px 8px;">Nada pendente aqui · '+escondidos+' não achado'+(escondidos>1?'s':'')+'</div>';
+    else if(cart.length) html += '<div class="empty" style="padding:32px 20px 8px;">Tudo no carrinho! 🎉</div>';
+    else html += '<div class="empty" style="padding:40px 20px 16px;">Lista vazia 🛒</div>';
+  }
     if(emBusca && !temMatchAtivo && catF.length > 0){
       html += '<div style="padding:20px 0 4px;font-size:13px;color:var(--text3);">Nenhum resultado na lista do mercado</div>';
     } else if(emBusca && !temMatchAtivo && !catF.length){
@@ -1702,7 +1885,6 @@ function renderMercado(){
       catF.forEach(function(it){ html += mkResItemCatalogo(it); });
       html += '</div>';
     }
-  }
   document.getElementById("mercado-content").innerHTML = html;
   bindMercadoEvents();
   var info = cart.length + " de " + visiveis.length + " no carrinho" + (atual ? " · " + atual : "");
@@ -1722,19 +1904,19 @@ function mkResItem(it){
   var html = '<div class="resultado-item'+(teCortes?' item-com-cortes':'')+'" data-nome="'+esc(nm)+'" id="ri-'+k+'">';
   html += '<div style="display:flex;align-items:center;width:100%;gap:10px;">'
     +'<span class="ri-qty">'+pad2(e.qty)+'</span>'
-    +'<div class="ri-nome"><span>'+esc(nm)+'</span>'+htmlPreco(nm, mercadoSelecionado() || e.mercado);
+    +'<div class="ri-nome"><span>'+esc(nm)+'</span>'+(teCortes ? "" : htmlPreco(nm, mercadoSelecionado() || e.mercado));
   var na = !!(STATE.mercado[nm] && STATE.mercado[nm].naoTem);
   if(na) html += '<span class="tag-nao-achado">não achado</span>';
   html += '</div>'
     +'<button class="ri-naotm'+(na?' marcado':'')+'" data-naotm="'+esc(nm)+'" title="'+(na?'Desfazer':'Não achei')+'">✕</button>'
     +'</div>';
   if(teCortes){
-    var corteSel = e.corteEscolhido || cortes[0];
+    var corteSel = corteNaAba(e, cortes);
     html += '<div class="cortes-wrap">';
     cortes.forEach(function(c){
       var active = c === corteSel;
       html += '<div class="corte-opt'+(active?' active':'')+'" data-corte-set="'+esc(nm)+'" data-corte="'+esc(c)+'">'
-        +'<div class="corte-radio"></div><span>'+esc(c)+'</span></div>';
+        +'<div class="corte-radio"></div><span>'+esc(c)+'</span>'+infoCorte(nm, e, c)+'</div>';
     });
     html += '</div><div class="corte-helper">escolha pelo preço/promoção</div>';
   }
@@ -1784,6 +1966,7 @@ function adicionarDoCatalogo(nome){
 function selecionarCorte(nome, corte){
   if(!STATE.lista[nome]) return;
   STATE.lista[nome].corteEscolhido = corte;
+  STATE.lista[nome].corteManual = true;
   salvarEstado();
   renderMercado();
 }
@@ -1820,12 +2003,17 @@ function bindMercadoEvents(){
     el.addEventListener("touchmove", function(e){
       if(Math.abs(e.touches[0].clientY - sY) > 8 || Math.abs(e.touches[0].clientX - sX) > 8) mv = true;
     }, { passive: true });
+    if(!el.classList.contains("catalogo-item")) ligarPressaoLonga(el, function(nome){ menuItem(nome, true); });
     el.addEventListener("touchend", function(e){
+      if(el._longo){ e.preventDefault(); return; }
       if(mv) return;
       e.preventDefault();
       handleMercadoClick(e, el);
     });
-    el.addEventListener("click", function(e){ handleMercadoClick(e, el); });
+    el.addEventListener("click", function(e){
+      if(el._longo){ el._longo = false; return; }
+      handleMercadoClick(e, el);
+    });
   });
 }
 
@@ -1851,6 +2039,9 @@ function toggleFeito(nome){
   blurBuscaAtiva();
   if(!STATE.mercado[nome]) STATE.mercado[nome] = { feito: false, naoTem: false };
   var m = STATE.mercado[nome], atual = mercadoSelecionado();
+  // Ao pegar, grava o corte que estava marcado nesta aba.
+  var e = STATE.lista[nome], item = getItemByNome(nome);
+  if(e && item && e.ofertas && getCortesDoItem(item).length > 1) e.corteEscolhido = corteNaAba(e, getCortesDoItem(item));
   if(m.feito && atual && m.onde && m.onde !== atual){
     m.onde = atual;            // item é um só: vale o último toque
   } else {
@@ -1899,7 +2090,10 @@ function finalizarMercado(){
   if(!atual) return;
   var sobra = Object.keys(STATE.lista).filter(function(nm){
     var e = STATE.lista[nm], m = STATE.mercado[nm];
-    return e.checked && e.mercado === atual && !(m && (m.feito || m.naoTem));
+    var onde = mercadosDoItem(e);
+    // Item com oferta em outro mercado ainda aberto continua pendente lá.
+    var outroAberto = onde.some(function(x){ return x !== atual && (STATE.mercadosFechados||[]).indexOf(x) < 0; });
+    return e.checked && onde.indexOf(atual) >= 0 && !outroAberto && !(m && (m.feito || m.naoTem));
   });
   confirmar({
     titulo: "Finalizar " + atual + "?",
@@ -1937,6 +2131,186 @@ function agendarSaveSeFechado(){
     var espera = _saveEmVoo || Promise.resolve();
     espera.then(salvarListaAtiva, salvarListaAtiva).catch(function(){ toast("Não salvou na planilha; segue no celular"); });
   }, 1500);
+}
+
+// ============================================================
+// LISTA MESTRA (aba Itens)
+// ============================================================
+var _verExcluidos = false;
+var _itemEmEdicao = "";
+
+function irParaMestra(){
+  document.getElementById("busca-mestra").value = "";
+  _verExcluidos = false;
+  renderMestra();
+  showTela("mestra");
+}
+
+function itemMestra(nome){
+  return DADOS.itens.find(function(it){ return itemNome(it).toLowerCase() === nome.toLowerCase(); });
+}
+
+function renderMestra(){
+  var busca = document.getElementById("busca-mestra").value.toLowerCase().trim();
+  var excluidos = DADOS.itens.filter(ehExcluido);
+  var base = (_verExcluidos ? excluidos : DADOS.itens.filter(function(it){ return !ehExcluido(it); }))
+    .filter(function(it){ return !busca || itemNome(it).toLowerCase().indexOf(busca) >= 0; });
+  document.getElementById("mestra-sub").textContent = (DADOS.itens.length - excluidos.length) + " itens";
+  var html = '<div style="text-align:right;margin:-4px 4px 8px;"><button class="sem-btn" id="btn-excluidos">'
+    + (_verExcluidos ? "← voltar aos itens" : "ver excluídos (" + excluidos.length + ")") + '</button></div>';
+  var mapa = {}, ordem = [];
+  base.forEach(function(it){
+    var l = itemLocal(it) || "Outros";
+    if(!mapa[l]){ mapa[l] = []; ordem.push(l); }
+    mapa[l].push(it);
+  });
+  if(!base.length) html += '<div class="empty">' + (_verExcluidos ? "Nenhum item excluído" : "Nada encontrado") + '</div>';
+  ordem.forEach(function(l){
+    html += '<div class="cat-block"><div class="cat-label"><span>'+esc(l)+'</span></div>';
+    mapa[l].forEach(function(it){
+      var nm = itemNome(it);
+      html += '<div class="item" data-mestra="'+esc(nm)+'"><div class="item-name"><span>'+esc(nm)+'</span>'
+        +'<span class="item-pratos" style="color:var(--text3);">'+esc(itemSetor(it))+(it.Cortes?' · '+esc(it.Cortes):'')+'</span></div>'
+        +(_verExcluidos ? '<button class="ri-add" title="Restaurar">↩</button>' : '<button class="ri-naotm" title="Excluir">✕</button>')
+        +'</div>';
+    });
+    html += '</div>';
+  });
+  var c = document.getElementById("mestra-content");
+  c.innerHTML = html;
+  document.getElementById("btn-excluidos").addEventListener("click", function(){ _verExcluidos = !_verExcluidos; renderMestra(); });
+  c.querySelectorAll("[data-mestra]").forEach(function(el){
+    el.addEventListener("click", function(e){
+      var nm = el.dataset.mestra;
+      if(_verExcluidos){ if(e.target.closest("button")) marcarExcluido(nm, false); return; }
+      if(e.target.closest("button")) excluirDaMestra(nm);
+      else abrirFormItem(nm);
+    });
+  });
+}
+
+function salvarCache(){
+  try { localStorage.setItem(CACHE_KEY, JSON.stringify({ timestamp: Date.now(), data: DADOS })); } catch(e){}
+}
+
+// Lê a aba Itens direto do servidor: o CSV publicado demora a refletir edições.
+function atualizarItens(){
+  return apiGet("loadItens").then(function(data){
+    if(data && data.itens && data.itens.length){ DADOS.itens = data.itens; salvarCache(); }
+  }).catch(function(err){ console.warn("Itens direto:", err.message); });
+}
+
+function redesenharTelaAtual(){
+  var t = STATE.telaAtiva;
+  if(t === "lista") renderLista();
+  else if(t === "mercado") renderMercado();
+  else if(t === "mestra") renderMestra();
+}
+
+function msgMestra(err){
+  if(err && err.message === "unknown_action") return "O servidor ainda não foi atualizado pra editar itens.";
+  if(err && err.message === "ja_existe") return "Já existe um item com esse nome (veja também os excluídos).";
+  return msgErro(err, "salvar o item");
+}
+
+function marcarExcluido(nome, excluido){
+  comLoading("Salvando…", apiPost("excluirItem", { nome: nome, excluido: excluido })).then(function(){
+    var it = itemMestra(nome);
+    if(it) it["Excluído"] = excluido ? "sim" : "";
+    salvarCache();
+    redesenharTelaAtual();
+    toast(excluido ? nome + " excluído" : nome + " restaurado");
+  }).catch(function(err){ avisar("Não deu pra salvar", msgMestra(err)); });
+}
+
+function excluirDaMestra(nome){
+  if(!itemMestra(nome)){
+    // Item que só existe nesta lista: basta tirar dela.
+    STATE.itensCustom = STATE.itensCustom.filter(function(x){ return itemNome(x) !== nome; });
+    delete STATE.lista[nome]; delete STATE.mercado[nome];
+    salvarEstado(); redesenharTelaAtual();
+    return;
+  }
+  confirmar({
+    titulo: "Excluir " + nome + "?",
+    texto: "Sai da lista mestra e de todas as listas. Dá pra restaurar em \"ver excluídos\".",
+    opcoes: [ { label: "Manter", valor: false }, { label: "Excluir", valor: true, estilo: "perigo" } ]
+  }).then(function(ok){ if(ok) marcarExcluido(nome, true); });
+}
+
+function preencherOpcoes(campo, valores, atual){
+  var sel = document.getElementById("item-" + campo);
+  if(atual && valores.indexOf(atual) < 0) valores.push(atual);
+  sel.innerHTML = valores.map(function(v){ return '<option>' + esc(v) + '</option>'; }).join("")
+    + '<option value="__novo__">+ criar novo…</option>';
+  sel.value = atual || valores[0] || "__novo__";
+  document.getElementById("item-" + campo + "-novo").value = "";
+  alternarNovo(campo);
+}
+function alternarNovo(campo){
+  var novo = document.getElementById("item-" + campo).value === "__novo__";
+  document.getElementById("item-" + campo + "-novo").style.display = novo ? "" : "none";
+}
+function valoresUnicos(fn, extras){
+  var v = (extras || []).slice();
+  todosItens().forEach(function(it){ var x = fn(it); if(x && v.indexOf(x) < 0) v.push(x); });
+  return v;
+}
+
+function abrirFormItem(nome){
+  blurBuscaAtiva();
+  var it = nome ? (itemMestra(nome) || getItemByNome(nome)) : null;
+  _itemEmEdicao = nome && itemMestra(nome) ? itemNome(itemMestra(nome)) : "";
+  var busca = STATE.telaAtiva === "mestra" ? document.getElementById("busca-mestra").value.trim() : "";
+  document.getElementById("item-titulo").textContent = _itemEmEdicao ? "Editar item" : "Novo item";
+  document.getElementById("item-nome").value = it ? itemNome(it) : busca;
+  document.getElementById("item-nome").dataset.anterior = nome || "";
+  preencherOpcoes("local", valoresUnicos(itemLocal), it ? itemLocal(it) : "");
+  preencherOpcoes("setor", valoresUnicos(itemSetor, ORDEM_SETORES), it ? itemSetor(it) : "");
+  document.getElementById("item-cortes").value = it ? getCortesDoItem(it).join(", ") : "";
+  var tags = it ? getTagsItem(it) : ["semanal"];
+  document.getElementById("item-semanal").checked = tags.indexOf("semanal") >= 0;
+  document.getElementById("item-mensal").checked = tags.indexOf("mensal") >= 0;
+  document.getElementById("item-overlay").classList.add("open");
+}
+function fecharFormItem(){ document.getElementById("item-overlay").classList.remove("open"); }
+
+function salvarFormItem(){
+  var campo = function(id){ return document.getElementById(id).value.trim(); };
+  var escolha = function(c){ return campo("item-" + c) === "__novo__" ? campo("item-" + c + "-novo") : campo("item-" + c); };
+  var nome = campo("item-nome"), anterior = document.getElementById("item-nome").dataset.anterior;
+  var local = escolha("local"), setor = escolha("setor");
+  if(!nome || !local || !setor){ avisar("Faltou preencher", "Nome, local em casa e setor são obrigatórios."); return; }
+  var original = _itemEmEdicao;
+  var antigo = original ? itemMestra(original) : null;
+  // Mantém as outras tags do item (ex.: "manual").
+  var tags = (antigo ? getTagsItem(antigo) : []).filter(function(t){ return t !== "semanal" && t !== "mensal"; });
+  if(document.getElementById("item-semanal").checked) tags.push("semanal");
+  if(document.getElementById("item-mensal").checked) tags.push("mensal");
+  var item = {
+    "Nome do Item": nome, "Local em Casa": local, "Setor no Mercado": setor,
+    "Cortes": campo("item-cortes").split(",").map(function(x){ return x.trim(); }).filter(Boolean).join(", "),
+    "tags": tags.join(",")
+  };
+  var btn = document.getElementById("item-salvar");
+  btn.disabled = true;
+  comLoading("Salvando…", apiPost("salvarItem", { original: original, item: item })).then(function(){
+    btn.disabled = false;
+    if(antigo) Object.assign(antigo, item); else DADOS.itens.push(item);
+    // Nome novo (ou item que era só desta lista): leva junto o que já estava marcado.
+    if(anterior && anterior !== nome){
+      if(STATE.lista[anterior]){ STATE.lista[nome] = STATE.lista[anterior]; delete STATE.lista[anterior]; }
+      if(STATE.mercado[anterior]){ STATE.mercado[nome] = STATE.mercado[anterior]; delete STATE.mercado[anterior]; }
+    }
+    STATE.itensCustom = STATE.itensCustom.filter(function(x){
+      var n = itemNome(x).toLowerCase(); return n !== nome.toLowerCase() && n !== anterior.toLowerCase();
+    });
+    salvarCache(); salvarEstado(); fecharFormItem(); redesenharTelaAtual();
+    toast("Item salvo ✓");
+  }).catch(function(err){
+    btn.disabled = false;
+    avisar("Não deu pra salvar", msgMestra(err));
+  });
 }
 
 // ============================================================
@@ -2016,7 +2390,7 @@ function atualizarDados(){
   }).then(function(ok){
     if(!ok) return;
     if(btn) btn.textContent = "...";
-    Promise.all([carregarDados(true), carregarInbox(), carregarListas(), carregarHistorico()]).then(function(){
+    Promise.all([carregarDados(true).then(atualizarItens), carregarInbox(), carregarListas(), carregarHistorico()]).then(function(){
       renderHome();
       renderCardapio();
       if(btn) btn.textContent = "✓";
@@ -2102,7 +2476,7 @@ function _aplicarMercado(e, mercado, esperado){
 
 function _parseTextoParaLista(txt){
   var lines = (txt || "").split("\n");
-  var found = 0, naoReconhecidos = [];
+  var found = 0, naoReconhecidos = [], vistos = {};
   lines.forEach(function(line){
     var t = line.trim();
     // Ignora cabeçalho de setor do WhatsApp (ex: "*Hortifruti*")
@@ -2129,9 +2503,20 @@ function _parseTextoParaLista(txt){
       var nm = itemNome(it);
       if(!STATE.lista[nm]) STATE.lista[nm] = { qty: qty, checked: true, fromPratos: [] };
       else { STATE.lista[nm].checked = true; STATE.lista[nm].qty = qty; }
-      if(corte) STATE.lista[nm].corteEscolhido = corte;
-      STATE.lista[nm].fromImport = true;
-      _aplicarMercado(STATE.lista[nm], mercado, esperado);
+      var e = STATE.lista[nm], repetido = vistos[nm];
+      if(!repetido){ delete e.ofertas; delete e.corteManual; delete e.movido; vistos[nm] = true; }
+      // Uma linha por corte com oferta: cada corte guarda o seu mercado e preço.
+      var nomeCorte = corte && getCortesDoItem(it).filter(function(c){ return c.toLowerCase() === corte.toLowerCase(); })[0];
+      if(nomeCorte) corte = nomeCorte;
+      if(nomeCorte && mercado){
+        if(!e.ofertas) e.ofertas = {};
+        e.ofertas[corte] = { mercado: mercado, preco: esperado || "" };
+      }
+      if(!repetido){
+        if(corte) e.corteEscolhido = corte;
+        _aplicarMercado(e, mercado, esperado);
+      }
+      e.fromImport = true;
       found++;
     } else {
       // Item não está na fonte da verdade — cria custom
@@ -2667,7 +3052,7 @@ function _sairParaHome(){
 // ============================================================
 function renderHome(){
   // Inbox — só contagem, sem preview (decisão do usuário)
-  var nInbox = STATE.inbox.length;
+  var nInbox = lembrados().length;
   document.getElementById("home-inbox-count").textContent = "";
   var resumoEl = document.getElementById("home-inbox-resumo");
   if(nInbox === 0){
@@ -2705,6 +3090,14 @@ function renderHome(){
     listasHtml = '<div class="aviso-sync">⚠️ Não consegui falar com o servidor. '
       + 'Esta lista pode estar desatualizada. '
       + '<button onclick="recarregarListas()">tentar de novo</button></div>' + listasHtml;
+  }
+  var nAg = aguardando().length;
+  if(nAg){
+    if(!STATE.listas.length) listasHtml = "";
+    listasHtml += '<div class="lista-card" id="card-aguardando">'
+      +'<div class="lc-top"><span class="lc-tipo livre">aguardando</span><span class="lc-nome">Internet</span></div>'
+      +'<div class="lc-meta">'+nAg+' ite'+(nAg===1?'m':'ns')+'</div>'
+      +'<div class="lc-btns"><button class="lc-btn lc-mercado" onclick="irParaAguardando()">ver</button></div></div>';
   }
   document.getElementById("home-listas-content").innerHTML = listasHtml;
   document.getElementById("home-listas-count").textContent =
@@ -2774,22 +3167,22 @@ function irParaInbox(){
 function renderInboxScreen(){
   var busca = (document.getElementById("busca-inbox").value || "").toLowerCase().trim();
   var emBusca = busca.length > 0;
-  var itensInbox = STATE.inbox.filter(function(it){
+  var itensInbox = lembrados().filter(function(it){
     return !busca || (it.item || "").toLowerCase().indexOf(busca) >= 0;
   });
-  var nomesInbox = STATE.inbox.map(function(it){ return (it.item||"").toLowerCase(); });
+  var nomesInbox = lembrados().map(function(it){ return (it.item||"").toLowerCase(); });
   var catalogoMatch = emBusca ? todosItens().filter(function(it){
     var nm = itemNome(it);
     return nm.toLowerCase().indexOf(busca) >= 0 && nomesInbox.indexOf(nm.toLowerCase()) < 0;
   }) : [];
 
   var html = "";
-  if(!STATE.inbox.length && !emBusca){
+  if(!lembrados().length && !emBusca){
     html = '<div class="empty">Vazio 📭<br><span style="font-size:13px;">Adicione itens pra próxima compra.</span></div>';
   } else {
-    if(STATE.inbox.length){
+    if(lembrados().length){
       html += '<div style="display:flex;justify-content:space-between;align-items:center;padding:0 4px 8px;font-size:12px;color:var(--text3);">'
-        +'<span>'+STATE.inbox.length+' item'+(STATE.inbox.length===1?'':'s')+'</span>'
+        +'<span>'+lembrados().length+' item'+(lembrados().length===1?'':'s')+'</span>'
         +'<button onclick="limparTodosLembrados()" style="font-size:11px;padding:5px 10px;border:1px solid var(--red-border);color:var(--red);background:transparent;border-radius:4px;cursor:pointer;font-family:\'DM Sans\',sans-serif;">✕ limpar todos</button>'
         +'</div>';
     }
@@ -2856,14 +3249,14 @@ function alterarQtyInbox(id, delta){
 function limparTodosLembrados(){
   confirmar({
     titulo: "Limpar todos?",
-    texto: "Vai remover todos os " + STATE.inbox.length + " itens dos Lembrados. Sem reversão.",
+    texto: "Vai remover todos os " + lembrados().length + " itens dos Lembrados. Sem reversão.",
     opcoes: [
       { label: "Manter", valor: false },
       { label: "Limpar todos", valor: true, estilo: "perigo" }
     ]
   }).then(function(ok){
     if(!ok) return;
-    var ids = STATE.inbox.map(function(it){ return it.id; });
+    var ids = lembrados().map(function(it){ return it.id; });
     removerItensDaInbox(ids); // background
     renderInboxScreen();      // imediato
   });
@@ -2893,7 +3286,7 @@ function confirmarRemoverInbox(id, nome){
 
 function onBuscaInbox(){
   var v = document.getElementById("busca-inbox").value.trim();
-  var existeInbox = STATE.inbox.some(function(it){ return (it.item||"").toLowerCase() === v.toLowerCase(); });
+  var existeInbox = lembrados().some(function(it){ return (it.item||"").toLowerCase() === v.toLowerCase(); });
   var existeCatalogo = todosItens().some(function(it){ return itemNome(it).toLowerCase() === v.toLowerCase(); });
   // Só mostra "+ Adicionar" se NÃO existe em lugar nenhum (Inbox nem Catálogo)
   document.getElementById("btn-add-inbox").classList.toggle("visible", v.length > 1 && !existeInbox && !existeCatalogo);
@@ -2951,7 +3344,7 @@ function popularListaParaModo(tipo){
 
   // 3. Inbox (se incluído)
   if(STATE.incluiInbox){
-    (STATE.inbox || []).forEach(function(inboxItem){
+    lembrados().forEach(function(inboxItem){
       var nome = inboxItem.item;
       if(!nome) return;
       var itemExistente = getItemByNome(nome);
@@ -3000,7 +3393,7 @@ function adicionarAInbox(){
 function _coletarIdsInboxComprados(){
   // Pega ids da Inbox cujos itens foram marcados como "feito" no mercado
   var ids = [];
-  STATE.inbox.forEach(function(inboxItem){
+  lembrados().forEach(function(inboxItem){
     var nm = inboxItem.item;
     var item = getItemByNome(nm);
     var nomeReal = item ? itemNome(item) : nm;
@@ -3012,7 +3405,7 @@ function _coletarIdsInboxComprados(){
 
 function _coletarIdsInboxNaoEncontrados(){
   var ids = [];
-  STATE.inbox.forEach(function(inboxItem){
+  lembrados().forEach(function(inboxItem){
     var nm = inboxItem.item;
     var item = getItemByNome(nm);
     var nomeReal = item ? itemNome(item) : nm;
@@ -3091,11 +3484,16 @@ function finalizarCompra(){
   var feitos = listaAtiva.filter(function(it){ var m = STATE.mercado[itemNome(it)]; return m && m.feito; });
   var naoEnc = listaAtiva.filter(function(it){ var m = STATE.mercado[itemNome(it)]; return m && m.naoTem; });
   var pendentes = listaAtiva.filter(function(it){ var m = STATE.mercado[itemNome(it)]; return !m || (!m.feito && !m.naoTem); });
+  var daNet = pendentes.concat(naoEnc).filter(function(it){ return ehSoDaInternet(itemNome(it)); });
+  var foraNet = function(it){ return daNet.indexOf(it) < 0; };
+  pendentes = pendentes.filter(foraNet);
+  naoEnc = naoEnc.filter(foraNet);
   var pra_inbox = pendentes.concat(naoEnc);
 
   var texto = feitos.length + " no carrinho (saem da lista)\n"
     + naoEnc.length + " não encontrados (voltam pra Lembrados)\n"
-    + pendentes.length + " pendentes (voltam pra Lembrados)";
+    + pendentes.length + " pendentes (voltam pra Lembrados)"
+    + (daNet.length ? "\n" + daNet.length + " da Internet (ficam em Aguardando Internet)" : "");
   confirmar({
     titulo: "Finalizar compra?",
     texto: texto,
@@ -3105,11 +3503,11 @@ function finalizarCompra(){
     ]
   }).then(function(ok){
     if(!ok) return;
-    _executarFinalizacao(feitos, naoEnc, pendentes, pra_inbox);
+    _executarFinalizacao(feitos, naoEnc, pendentes, pra_inbox, daNet);
   });
 }
 
-function _executarFinalizacao(feitos, naoEnc, pendentes, pra_inbox){
+function _executarFinalizacao(feitos, naoEnc, pendentes, pra_inbox, daNet){
 
   var idsComprados = _coletarIdsInboxComprados();
   var itensPraInbox = pra_inbox.map(function(it){
@@ -3121,6 +3519,18 @@ function _executarFinalizacao(feitos, naoEnc, pendentes, pra_inbox){
       corte: e.corteEscolhido || "",
       adicionado_por: STATE.perfil || "?",
       tags: getTagsItem(it).join(","),
+      veio_de_lista: STATE.nomeListaAtiva || STATE.tipoListaAtiva || ""
+    };
+  });
+
+  var jaEsperando = aguardando().map(function(x){ return x.item.toLowerCase(); });
+  var novosAguardando = (daNet || []).filter(function(it){ return jaEsperando.indexOf(itemNome(it).toLowerCase()) < 0; }).map(function(it){
+    var nm = itemNome(it), e = STATE.lista[nm] || {}, m = mercadosDoItem(e)[0];
+    var preco = e.precos && e.precos[m];
+    return {
+      item: nm, qty: e.qty || 1, corte: e.corteEscolhido || "",
+      adicionado_por: STATE.perfil || "?", tags: TAG_AGUARDANDO,
+      observacao: preco ? "Internet " + preco : "",
       veio_de_lista: STATE.nomeListaAtiva || STATE.tipoListaAtiva || ""
     };
   });
@@ -3137,7 +3547,7 @@ function _executarFinalizacao(feitos, naoEnc, pendentes, pra_inbox){
     qtd_nao_encontrados: naoEnc.length,
     cardapio: Object.keys(STATE.cardapioSel),
     ids_comprados: idsComprados,
-    itens_pra_inbox: itensPraInbox,
+    itens_pra_inbox: itensPraInbox.concat(novosAguardando),
     resumo: {
       comprados: feitos.map(function(it){ return itemNome(it); }),
       nao_encontrados: naoEnc.map(function(it){ return itemNome(it); }),
@@ -3170,12 +3580,20 @@ function _executarFinalizacao(feitos, naoEnc, pendentes, pra_inbox){
   // Background — não bloqueia UI, mas agora AVISA se falhar: antes um erro aqui
   // só ia pro console e a compra sumia em silêncio.
   apiPromise.then(function(){
-    return Promise.all([carregarInbox(), carregarListas(), carregarHistorico()]);
+    return Promise.all([carregarInbox(), carregarListas(), carregarHistorico()]).then(function(){
+      // Atualiza o que está na tela com o que voltou do servidor.
+      if(STATE.telaAtiva === "home") renderHome();
+      else if(STATE.telaAtiva === "aguardando") renderAguardando();
+    });
   }).catch(function(err){
     console.warn("Erro ao finalizar:", err.message);
     avisar("Compra fechada, servidor não confirmou", "A compra foi fechada aqui no aparelho.\n\n"
       + msgErro(err, "registrar a compra")
       + "\n\nO Histórico e os Lembrados podem não ter sido atualizados.");
+  });
+
+  novosAguardando.forEach(function(x, i){
+    STATE.inbox.push(Object.assign({ id: "temp_" + Date.now() + "_" + i, timestamp: new Date().toISOString() }, x));
   });
 
   // Reset local imediato (otimista)
@@ -3200,6 +3618,54 @@ function _executarFinalizacao(feitos, naoEnc, pendentes, pra_inbox){
 }
 
 function nomeInbox(){ return "Lembrados"; }
+
+// Itens da Internet não comprados ficam na mesma aba, marcados por uma tag.
+var TAG_AGUARDANDO = "aguardando-internet";
+function ehAguardando(x){ return String(x.tags || "").indexOf(TAG_AGUARDANDO) >= 0; }
+function lembrados(){ return STATE.inbox.filter(function(x){ return !ehAguardando(x); }); }
+function aguardando(){ return STATE.inbox.filter(ehAguardando); }
+function ehSoDaInternet(nm){
+  var v = mercadosDoItem(STATE.lista[nm]);
+  return v.length > 0 && v.every(ehInternet);
+}
+
+function irParaAguardando(){ renderAguardando(); showTela("aguardando"); }
+function renderAguardando(){
+  var v = aguardando(), html = "";
+  if(!v.length) html = '<div class="empty">Nada aguardando 👍</div>';
+  v.forEach(function(x){
+    html += '<div class="lista-card"><div class="lc-top"><span class="lc-nome">'+pad2(x.qty||1)+' · '+esc(x.item)
+      +(x.corte?' ('+esc(x.corte)+')':'')+'</span></div>'
+      +'<div class="lc-meta">'+esc(x.observacao || precoMedio(x.item, x.corte))+'</div>'
+      +'<div class="lc-btns"><button class="lc-btn lc-mercado" data-ag="comprei" data-id="'+esc(x.id)+'">✓ comprei</button>'
+      +'<button class="lc-btn" data-ag="desisti" data-id="'+esc(x.id)+'">desisti</button></div></div>';
+  });
+  var c = document.getElementById("aguardando-content");
+  c.innerHTML = html;
+  c.querySelectorAll("[data-ag]").forEach(function(b){
+    b.addEventListener("click", function(){ resolverAguardando(b.dataset.id, b.dataset.ag); });
+  });
+}
+function resolverAguardando(id, acao){
+  var x = STATE.inbox.find(function(i){ return i.id === id; });
+  if(!x) return;
+  if(String(id).indexOf("temp_") === 0){ toast("Ainda sincronizando, tente em instantes"); return; }
+  var jaLembrado = lembrados().some(function(i){ return i.item.toLowerCase() === x.item.toLowerCase(); });
+  if(acao === "comprei" || jaLembrado){
+    removerItensDaInbox([id]);
+    toast(acao === "comprei" ? x.item + " comprado ✓" : x.item + " já está nos Lembrados");
+  } else {
+    var tags = String(x.tags || "").split(",").map(function(t){ return t.trim(); })
+      .filter(function(t){ return t && t !== TAG_AGUARDANDO; });
+    x.tags = tags;
+    salvarEstado();
+    apiPost("updateInboxItem", { id: id, changes: { tags: tags.join(",") } }).catch(function(err){
+      toast("Não salvou na planilha: " + err.message);
+    });
+    toast(x.item + " foi pra Lembrados");
+  }
+  renderAguardando();
+}
 
 // ============================================================
 // RETOMAR SESSÃO ANTERIOR
@@ -3239,6 +3705,7 @@ function init(){
   showTela("home");
   renderHome();
   carregarDados(false).then(function(){
+    atualizarItens().then(redesenharTelaAtual);
     // Carrega backend em paralelo
     Promise.all([carregarInbox(), carregarListas(), carregarHistorico()]).then(function(){
       renderHome();
