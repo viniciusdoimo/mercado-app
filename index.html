@@ -231,6 +231,12 @@
 .mercado-chips{display:flex;flex-wrap:wrap;gap:6px;padding:8px 0 4px;}
 .mercado-chip{padding:8px 14px;border:1px solid var(--text3);border-radius:999px;background:transparent;color:inherit;font:inherit;font-size:13px;}
 .mercado-chip.active{background:#1a1a1a;color:#fff;border-color:#1a1a1a;}
+.mercado-chip.fechado{opacity:.4;}
+.preco-esp{color:var(--green);font-weight:600;}
+.nao-achados-btn{margin:4px 0 2px;padding:6px 12px;border:1px dashed var(--orange-border);border-radius:999px;background:transparent;color:var(--orange);font:inherit;font-size:12px;}
+.nao-achados-btn.ligado{background:var(--orange-bg);border-style:solid;}
+.tag-nao-achado{display:inline-block;align-self:flex-start;width:max-content;font-size:10px;background:var(--orange-bg);color:var(--orange);border:1px solid var(--orange-border);border-radius:4px;padding:1px 5px;margin-top:3px;font-family:'DM Mono',monospace;}
+.ri-naotm.marcado{background:var(--orange-bg);color:var(--orange);}
 </style>
 </head>
 <body>
@@ -413,6 +419,7 @@
       </div>
       <div style="display:flex;gap:6px;align-items:flex-start;">
         <button class="btn-pular" onclick="colarNaListaAtual()" title="Colar itens do WhatsApp na lista">📋 colar</button>
+        <button class="btn-pular" onclick="copiarZap()" title="Copiar a lista">📤</button>
         <button class="btn-pular" onclick="voltarParaHome()" title="Voltar">← home</button>
       </div>
     </div>
@@ -471,8 +478,9 @@
     <div class="footer-info" id="mercado-info"></div>
     <div class="footer-btns">
       <button class="btn btn-ghost" onclick="voltarParaLista()">← lista</button>
-      <button class="btn btn-ghost" onclick="proximoMercado()" title="Atualiza lista pra outro mercado">próximo mercado</button>
-      <button class="btn btn-primary" onclick="finalizarCompra()">✓ Finalizar</button>
+      <button class="btn btn-ghost" id="btn-proximo-mercado" onclick="proximoMercado()" title="Atualiza lista pra outro mercado">próximo mercado</button>
+      <button class="btn btn-ghost" id="btn-fin-mercado" onclick="finalizarMercado()" style="display:none;">Finalizar mercado</button>
+      <button class="btn btn-primary" id="btn-fin-tudo" onclick="finalizarCompra()">✓ Finalizar</button>
     </div>
   </div>
 </div>
@@ -493,7 +501,7 @@ var APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw7dA8uPh5Gi7AG8-
 var APPS_SCRIPT_TOKEN = "mlist-x9k2-2026";
 
 // Versão do app — mostrada no rodapé da Home
-var APP_VERSION = "2.5.0";
+var APP_VERSION = "2.6.0";
 
 // Teto de espera das chamadas ao Apps Script. O backend é ERRÁTICO: medido em
 // 05/08/2026 na mesma janela de minutos — ping em 1,1s, deletes em 7-12s, um
@@ -642,7 +650,9 @@ var STATE = {
   cardapioSel: {},      // { "Prato": true }
   sugSelecionadas: {},  // sugestões mensais marcadas
   lista: {},            // { "Item": { qty, checked, fromPratos, corteEscolhido, fromInbox } }
-  mercado: {},          // { "Item": { feito, naoTem } }
+  mercado: {},          // { "Item": { feito, naoTem (= não achado), onde } }
+  mercadosFechados: [], // mercados já finalizados (aba opaca)
+  verNaoAchados: false, // liga/desliga a visão dos não achados
   vistaCardapio: "semana",
   itensCustom: [],
   colapsado: {},
@@ -769,7 +779,7 @@ function htmlPreco(nm, mercado){
   if(m) partes.push("média " + m);
   // Esperado: preço do encarte, só no mercado que tem a oferta.
   var p = mercado && e && e.precos && e.precos[mercado];
-  if(p) partes.push('<b>esperado ' + esc(p) + '</b>');
+  if(p) partes.push('<b class="preco-esp">esperado ' + esc(p) + '</b>');
   return partes.length ? '<span class="item-preco">' + partes.join(" · ") + '</span>' : "";
 }
 // Mercados da lista da semana (vêm nos itens marcados; sem isso, app como antes).
@@ -778,9 +788,11 @@ function mercadosDaLista(){
   Object.keys(STATE.lista).forEach(function(nm){
     var e = STATE.lista[nm];
     if(!e || !e.checked) return;
-    (e.pulados || []).concat(e.mercado || []).forEach(function(x){ if(v.indexOf(x) < 0) v.push(x); });
+    if(e.pulados){ e.mercado = e.pulados[0]; delete e.pulados; } // estado da v2.5.0
+    if(e.mercado && v.indexOf(e.mercado) < 0) v.push(e.mercado);
   });
-  return v;
+  var ehNet = function(x){ return x.toLowerCase() === "internet"; };
+  return v.filter(function(x){ return !ehNet(x); }).concat(v.filter(ehNet));
 }
 function mercadoSelecionado(){
   return mercadosDaLista().indexOf(STATE.mercadoAtual) >= 0 ? STATE.mercadoAtual : "";
@@ -1096,6 +1108,8 @@ function irParaLista_doCardapio(){
 // - Itens mensais dos pratos só ganham fromPratos depois que usuário marca na sugestão
 // ============================================================
 function popularListaInicial(){
+  STATE.mercadosFechados = [];
+  STATE.verNaoAchados = false;
   STATE.lista = {};
   var pratosSel = Object.keys(STATE.cardapioSel);
   var setoresSemanais = ["Hortifruti","Açougue","Setor de Frios","Padaria","Congelados","Laticínios"];
@@ -1483,6 +1497,8 @@ function resetarTudo(){
   STATE.sugRespostas = {};
   STATE.lista = {};
   STATE.mercado = {};
+  STATE.mercadosFechados = [];
+  STATE.verNaoAchados = false;
   STATE.itensCustom = [];
   STATE.colapsado = {};
   STATE.colapsadoSel = {};
@@ -1584,14 +1600,20 @@ function renderMercado(){
   // Na busca, procura na lista toda. Item sem mercado aparece em qualquer um.
   var visiveis = listaAtiva.filter(function(it){
     var nm = itemNome(it), m = STATE.mercado[nm];
-    if(emBusca || !atual || (m && m.naoTem)) return true;
-    return !STATE.lista[nm].mercado || STATE.lista[nm].mercado === atual;
+    if(emBusca || !atual) return true;
+    var alvo = STATE.lista[nm].mercado;
+    if(m && m.naoTem) return mercados.length ? !!STATE.verNaoAchados : true;
+    if(m && m.feito && m.onde) return m.onde === atual;
+    return !alvo || alvo === atual;
   });
+  // Quantos não achados existem (mesmo escondidos), pro botão.
+  var qtdNaoAchados = listaAtiva.filter(function(it){ var m = STATE.mercado[itemNome(it)]; return m && m.naoTem; }).length;
   var pend = [], cart = [], naotm = [];
   visiveis.forEach(function(it){
     var nm = itemNome(it);
     var m = STATE.mercado[nm] || { feito: false, naoTem: false };
-    if(m.naoTem) naotm.push(it);
+    // Com mercados na lista, o não achado fica na própria seção, com tag.
+    if(m.naoTem) (mercados.length ? pend : naotm).push(it);
     else if(m.feito) cart.push(it);
     else pend.push(it);
   });
@@ -1618,8 +1640,12 @@ function renderMercado(){
   var html = "";
   if(mercados.length){
     html += '<div class="mercado-chips">' + [""].concat(mercados).map(function(x){
-      return '<button class="mercado-chip'+(x===atual?' active':'')+'" data-mercado="'+esc(x)+'">'+esc(x || "Todos")+'</button>';
+      return '<button class="mercado-chip'+(x===atual?' active':'')+(x && (STATE.mercadosFechados||[]).indexOf(x)>=0?' fechado':'')+'" data-mercado="'+esc(x)+'">'+esc(x || "Todos")+'</button>';
     }).join("") + '</div>';
+    if(atual && qtdNaoAchados){
+      html += '<button class="nao-achados-btn'+(STATE.verNaoAchados?' ligado':'')+'" data-ver-naoachados="1">'
+        +(STATE.verNaoAchados?'Esconder':'Mostrar')+' não achados ('+qtdNaoAchados+')</button>';
+    }
   }
   if(!emBusca && !pend.length && !naotm.length && !cart.length){
     html += '<div class="empty" style="padding:40px 20px 16px;">Lista vazia 🛒</div>';
@@ -1681,6 +1707,8 @@ function renderMercado(){
   bindMercadoEvents();
   var info = cart.length + " de " + visiveis.length + " no carrinho" + (atual ? " · " + atual : "");
   if(naotm.length > 0) info += " · " + naotm.length + " não encontrado" + (naotm.length>1?"s":"");
+  if(mercados.length && qtdNaoAchados) info += " · " + qtdNaoAchados + " não achado" + (qtdNaoAchados>1?"s":"");
+  atualizarFooterMercado(mercados.length, atual);
   document.getElementById("mercado-info").textContent = info;
 }
 
@@ -1695,8 +1723,10 @@ function mkResItem(it){
   html += '<div style="display:flex;align-items:center;width:100%;gap:10px;">'
     +'<span class="ri-qty">'+pad2(e.qty)+'</span>'
     +'<div class="ri-nome"><span>'+esc(nm)+'</span>'+htmlPreco(nm, mercadoSelecionado() || e.mercado);
+  var na = !!(STATE.mercado[nm] && STATE.mercado[nm].naoTem);
+  if(na) html += '<span class="tag-nao-achado">não achado</span>';
   html += '</div>'
-    +'<button class="ri-naotm" data-naotm="'+esc(nm)+'" title="Não achei">✕</button>'
+    +'<button class="ri-naotm'+(na?' marcado':'')+'" data-naotm="'+esc(nm)+'" title="'+(na?'Desfazer':'Não achei')+'">✕</button>'
     +'</div>';
   if(teCortes){
     var corteSel = e.corteEscolhido || cortes[0];
@@ -1770,6 +1800,14 @@ function bindMercadoEvents(){
   document.querySelectorAll("#mercado-content [data-mercado]").forEach(function(el){
     el.addEventListener("click", function(e){ e.stopPropagation(); escolherMercado(el.dataset.mercado); });
   });
+  document.querySelectorAll("#mercado-content [data-ver-naoachados]").forEach(function(el){
+    el.addEventListener("click", function(e){
+      e.stopPropagation();
+      STATE.verNaoAchados = !STATE.verNaoAchados;
+      salvarEstado();
+      renderMercado();
+    });
+  });
   document.querySelectorAll("#mercado-content [data-addcat]").forEach(function(el){
     el.addEventListener("click", function(e){ e.stopPropagation(); adicionarDoCatalogo(el.dataset.addcat); });
   });
@@ -1812,47 +1850,93 @@ function handleMercadoClick(e, el){
 function toggleFeito(nome){
   blurBuscaAtiva();
   if(!STATE.mercado[nome]) STATE.mercado[nome] = { feito: false, naoTem: false };
-  STATE.mercado[nome].feito = !STATE.mercado[nome].feito;
+  var m = STATE.mercado[nome], atual = mercadoSelecionado();
+  if(m.feito && atual && m.onde && m.onde !== atual){
+    m.onde = atual;            // item é um só: vale o último toque
+  } else {
+    m.feito = !m.feito;
+    m.naoTem = false;
+    if(m.feito && atual) m.onde = atual; else delete m.onde;
+  }
   salvarEstado();
   renderMercado();
+  agendarSaveSeFechado();
 }
 
 function toggleNaoTem(nome){
   blurBuscaAtiva();
   if(!STATE.mercado[nome]) STATE.mercado[nome] = { feito: false, naoTem: false };
-  var atual = mercadoSelecionado(), e = STATE.lista[nome];
-  if(atual && e && e.mercado){
-    var todos = mercadosDaLista();
-    var pulados = e.pulados || [];
-    if(pulados.indexOf(atual) < 0) pulados = pulados.concat(atual);
-    var i = todos.indexOf(atual);
-    var prox = todos.slice(i+1).concat(todos.slice(0,i)).filter(function(x){ return pulados.indexOf(x) < 0; })[0];
-    e.pulados = pulados;
-    if(prox){
-      e.mercado = prox;
-      STATE.mercado[nome].feito = false;
-      salvarEstado();
-      renderMercado();
-      toast(nome + " passou para " + prox);
-      return;
-    }
-  }
-  STATE.mercado[nome].naoTem = true;
-  STATE.mercado[nome].feito = false;
+  var m = STATE.mercado[nome];
+  m.naoTem = !m.naoTem;
+  m.feito = false;
+  delete m.onde;
   salvarEstado();
   renderMercado();
+  if(m.naoTem && mercadosDaLista().length && !STATE.verNaoAchados && mercadoSelecionado()) toast(nome + " em não achados");
+  agendarSaveSeFechado();
 }
 
 function voltarDaNaoTem(nome){
   blurBuscaAtiva();
   if(!STATE.mercado[nome]) return;
   STATE.mercado[nome].naoTem = false;
-  if(STATE.lista[nome] && STATE.lista[nome].pulados){
-    STATE.lista[nome].mercado = STATE.lista[nome].pulados[0];
-    delete STATE.lista[nome].pulados;
-  }
   salvarEstado();
   renderMercado();
+  agendarSaveSeFechado();
+}
+
+// ============================================================
+// FINALIZAR POR MERCADO
+// ============================================================
+function atualizarFooterMercado(temMercados, atual){
+  document.getElementById("btn-proximo-mercado").style.display = temMercados ? "none" : "";
+  document.getElementById("btn-fin-mercado").style.display = atual ? "" : "none";
+  document.getElementById("btn-fin-tudo").textContent = temMercados ? "✓ Finalizar tudo" : "✓ Finalizar";
+}
+
+function finalizarMercado(){
+  var atual = mercadoSelecionado();
+  if(!atual) return;
+  var sobra = Object.keys(STATE.lista).filter(function(nm){
+    var e = STATE.lista[nm], m = STATE.mercado[nm];
+    return e.checked && e.mercado === atual && !(m && (m.feito || m.naoTem));
+  });
+  confirmar({
+    titulo: "Finalizar " + atual + "?",
+    texto: sobra.length + " item(ns) não marcado(s) vão para não achados\nO progresso é salvo na planilha.",
+    opcoes: [
+      { label: "Finalizar mercado", valor: true, estilo: "primario" },
+      { label: "Continuar comprando", valor: false }
+    ]
+  }).then(function(ok){
+    if(!ok) return;
+    sobra.forEach(function(nm){ STATE.mercado[nm] = { feito: false, naoTem: true }; });
+    if(STATE.mercadosFechados.indexOf(atual) < 0) STATE.mercadosFechados.push(atual);
+    salvarEstado();
+    renderMercado();
+    cancelarSaveAgendado();
+    var espera = _saveEmVoo || Promise.resolve();
+    comLoading("Salvando…", espera.then(salvarListaAtiva, salvarListaAtiva)).then(function(){
+      toast(atual + " finalizado ✓");
+    }).catch(function(err){
+      avisar("Não deu pra salvar", msgErro(err, "salvar"));
+    });
+  });
+}
+
+// Mudança num mercado já finalizado salva de novo, sem travar a tela.
+var _timerSaveFechado = null;
+function cancelarSaveAgendado(){ clearTimeout(_timerSaveFechado); _timerSaveFechado = null; }
+function agendarSaveSeFechado(){
+  var atual = mercadoSelecionado();
+  if(!atual || (STATE.mercadosFechados||[]).indexOf(atual) < 0) return;
+  cancelarSaveAgendado();
+  var id = STATE.listaAtivaId;
+  _timerSaveFechado = setTimeout(function(){
+    if(!id || STATE.listaAtivaId !== id) return;
+    var espera = _saveEmVoo || Promise.resolve();
+    espera.then(salvarListaAtiva, salvarListaAtiva).catch(function(){ toast("Não salvou na planilha; segue no celular"); });
+  }, 1500);
 }
 
 // ============================================================
@@ -2355,6 +2439,7 @@ function _estadoListaAtual(){
     sugSelecionadas: STATE.sugSelecionadas,
     lista: STATE.lista,
     mercado: STATE.mercado,
+    mercadosFechados: STATE.mercadosFechados,
     incluiInbox: STATE.incluiInbox,
     itensCustom: STATE.itensCustom
   };
@@ -2365,6 +2450,8 @@ function _carregarEstadoLista(estado){
   STATE.sugSelecionadas = estado.sugSelecionadas || {};
   STATE.lista = estado.lista || {};
   STATE.mercado = estado.mercado || {};
+  STATE.mercadosFechados = estado.mercadosFechados || [];
+  STATE.verNaoAchados = false;
   STATE.incluiInbox = estado.incluiInbox !== false;
   STATE.itensCustom = estado.itensCustom || [];
 }
@@ -2374,6 +2461,8 @@ function _limparEstadoLista(){
   STATE.sugSelecionadas = {};
   STATE.lista = {};
   STATE.mercado = {};
+  STATE.mercadosFechados = [];
+  STATE.verNaoAchados = false;
   STATE.itensCustom = [];
 }
 
@@ -2538,6 +2627,7 @@ function descartarListaAtiva(){
 }
 
 function voltarParaHome(){
+  cancelarSaveAgendado();
   if(STATE.listaAtivaId !== null || STATE.tipoListaAtiva){
     var ehNova = STATE.tipoListaAtiva && !STATE.listaAtivaId;
     confirmar({
@@ -2823,6 +2913,8 @@ function addItemInbox(){
 
 // Popula lista pra um modo específico (semanal/mensal/livre)
 function popularListaParaModo(tipo){
+  STATE.mercadosFechados = [];
+  STATE.verNaoAchados = false;
   STATE.lista = {};
   var pratosSel = Object.keys(STATE.cardapioSel);
   var setoresSemanais = ["Hortifruti","Açougue","Setor de Frios","Padaria","Congelados","Laticínios"];
@@ -2989,6 +3081,9 @@ function proximoMercado(){
 }
 
 function finalizarCompra(){
+  // Save em segundo plano não pode rodar depois da finalização (recriaria a lista).
+  cancelarSaveAgendado();
+  if(_saveEmVoo){ comLoading("Salvando…", _saveEmVoo).then(finalizarCompra, finalizarCompra); return; }
   var listaAtiva = todosItens().filter(function(it){
     var nm = itemNome(it);
     return STATE.lista[nm] && STATE.lista[nm].checked;
@@ -3160,6 +3255,8 @@ function init(){
         STATE.sugSelecionadas = {};
         STATE.lista = {};
         STATE.mercado = {};
+        STATE.mercadosFechados = [];
+        STATE.verNaoAchados = false;
         salvarEstado();
         showTela("cardapio");
         renderCardapio();
