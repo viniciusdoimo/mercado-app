@@ -211,6 +211,10 @@
   /* Loading overlay (modal de espera) */
   .load-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:400;align-items:center;justify-content:center;}
   .load-overlay.open{display:flex;}
+  .aviso-sync{background:var(--red-bg);border:1px solid var(--red-border);color:var(--red);
+    border-radius:6px;padding:9px 11px;font-size:12px;line-height:1.45;margin:0 4px 8px;}
+  .aviso-sync button{margin-left:4px;font-size:11px;padding:3px 9px;border:1px solid var(--red-border);
+    background:transparent;color:var(--red);border-radius:4px;cursor:pointer;font-family:'DM Sans',sans-serif;}
   .toast{position:fixed;left:50%;bottom:88px;transform:translateX(-50%) translateY(8px);z-index:450;
     background:rgba(24,24,24,.94);color:#FFF;font-family:'DM Sans',sans-serif;font-size:13px;
     padding:10px 18px;border-radius:20px;opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;
@@ -223,6 +227,10 @@
 
   .erro{padding:24px 20px;background:var(--red-bg);border:1px solid var(--red-border);color:var(--red);border-radius:var(--radius);margin:16px 20px;font-size:14px;line-height:1.5;}
   .erro button{margin-top:8px;font-size:12px;padding:6px 12px;background:var(--red);color:#FFF;border:none;border-radius:4px;cursor:pointer;}
+.item-preco{display:block;width:100%;font-size:11px;color:var(--text3);font-weight:400;}
+.mercado-chips{display:flex;flex-wrap:wrap;gap:6px;padding:8px 0 4px;}
+.mercado-chip{padding:8px 14px;border:1px solid var(--text3);border-radius:999px;background:transparent;color:inherit;font:inherit;font-size:13px;}
+.mercado-chip.active{background:#1a1a1a;color:#fff;border-color:#1a1a1a;}
 </style>
 </head>
 <body>
@@ -485,12 +493,43 @@ var APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw7dA8uPh5Gi7AG8-
 var APPS_SCRIPT_TOKEN = "mlist-x9k2-2026";
 
 // Versão do app — mostrada no rodapé da Home
-var APP_VERSION = "2.4.0";
+var APP_VERSION = "2.5.0";
 
-// Teto de espera das chamadas ao Apps Script. O backend é lento (cold start de
-// ~10s é normal), mas sem teto o app fica "carregando pra sempre" quando ele
-// cai — e aí o usuário clica de novo, o que já gerou lista duplicada (v2.4.0).
-var API_TIMEOUT_MS = 30000;
+// Teto de espera das chamadas ao Apps Script. O backend é ERRÁTICO: medido em
+// 05/08/2026 na mesma janela de minutos — ping em 1,1s, deletes em 7-12s, um
+// saveLista estourando 30s e um loadListas em HTTP 404. Por isso o teto é
+// generoso E existe retry (ver _comRetry): desistir cedo é pior, porque o
+// servidor costuma ter GRAVADO mesmo quando a resposta não chega.
+var API_TIMEOUT_MS = 45000;
+
+// Erros que valem tentar de novo — são de transporte, não de regra de negócio.
+// `limite_atingido` e afins NÃO entram aqui: repetir não muda o resultado.
+function _ehFalhaTransitoria(err){
+  var m = (err && err.message) || String(err || "");
+  return m.indexOf("tempo_esgotado") >= 0
+      || m.indexOf("HTTP 404") >= 0
+      || m.indexOf("HTTP 5") >= 0
+      || m.indexOf("Failed to fetch") >= 0
+      || m.indexOf("NetworkError") >= 0
+      || m.indexOf("Load failed") >= 0;
+}
+
+// Repete a operação em falha transitória, com espera crescente.
+// Só é seguro porque o id da lista nasce no cliente (v2.4.0): reenviar o mesmo
+// saveLista vira UPDATE, nunca uma linha nova. deleteLista também é idempotente
+// (remove=0 se já saiu). NÃO usar em finalizarLista, que grava no Histórico.
+function _comRetry(fn, tentativas){
+  tentativas = tentativas || 3;
+  var esperas = [1500, 4000, 8000];
+  function tentar(n){
+    return fn().catch(function(err){
+      if(n >= tentativas - 1 || !_ehFalhaTransitoria(err)) throw err;
+      return new Promise(function(res){ setTimeout(res, esperas[n] || 8000); })
+        .then(function(){ return tentar(n + 1); });
+    });
+  }
+  return tentar(0);
+}
 
 // Helpers de chamada ao Apps Script
 function _fetchComTimeout(url, opts){
@@ -584,7 +623,7 @@ var ORDEM_SETORES = [
   "Limpeza", "Utilidades & Embalagens", "Cuidados Pessoais", "Pet", "Outros"
 ];
 
-var CACHE_KEY = "mercado_dados_v2"; // bump p/ invalidar cache de usuários com o item-fantasma (v2.3.2)
+var CACHE_KEY = "mercado_dados_v3"; // bump p/ invalidar cache de usuários com o item-fantasma (v2.3.2)
 var STATE_KEY = "mercado_estado_v1";
 
 // ============================================================
@@ -713,6 +752,45 @@ function carregarDados(forceRefresh){
 // HELPERS
 // ============================================================
 function esc(s){ return String(s||"").replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;'); }
+
+// ---- Preço e mercado ----
+// Média: colunas "Preço Médio" e "Unidade Preço" da aba Itens (nunca no nome).
+function fmtPreco(v, un){
+  var n = parseFloat(String(v||"").replace(/[^0-9,.]/g,"").replace(/\.(?=\d{3}(\D|$))/g,"").replace(",","."));
+  if(!(n > 0)) return "";
+  return "R$ " + n.toFixed(2).replace(".",",") + (un ? "/" + un : "");
+}
+function precoMedio(nm){
+  var it = getItemByNome(nm);
+  return it ? fmtPreco(it["Preço Médio"], it["Unidade Preço"]) : "";
+}
+function htmlPreco(nm, mercado){
+  var partes = [], m = precoMedio(nm), e = STATE.lista[nm];
+  if(m) partes.push("média " + m);
+  // Esperado: preço do encarte, só no mercado que tem a oferta.
+  var p = mercado && e && e.precos && e.precos[mercado];
+  if(p) partes.push('<b>esperado ' + esc(p) + '</b>');
+  return partes.length ? '<span class="item-preco">' + partes.join(" · ") + '</span>' : "";
+}
+// Mercados da lista da semana (vêm nos itens marcados; sem isso, app como antes).
+function mercadosDaLista(){
+  var v = [];
+  Object.keys(STATE.lista).forEach(function(nm){
+    var e = STATE.lista[nm];
+    if(!e || !e.checked) return;
+    (e.pulados || []).concat(e.mercado || []).forEach(function(x){ if(v.indexOf(x) < 0) v.push(x); });
+  });
+  return v;
+}
+function mercadoSelecionado(){
+  return mercadosDaLista().indexOf(STATE.mercadoAtual) >= 0 ? STATE.mercadoAtual : "";
+}
+function escolherMercado(nome){
+  blurBuscaAtiva();
+  STATE.mercadoAtual = nome;
+  salvarEstado();
+  renderMercado();
+}
 function chave(n){ return String(n||"").replace(/[^a-zA-Z0-9]/g,'_'); }
 function pad2(n){ return n<10?'0'+n:''+n; }
 
@@ -819,6 +897,10 @@ function showTela(nome){
     var el = document.getElementById(id);
     if(el){ el.value = ""; if(el === document.activeElement) el.blur(); }
   });
+  // A visibilidade deste botão depende do texto da busca. Ao trocar de tela,
+  // o campo é limpo; portanto o estado visual também precisa ser limpo.
+  var btnAdicionar = document.getElementById("btn-add-new");
+  if(btnAdicionar) btnAdicionar.classList.remove("visible");
 }
 
 // ============================================================
@@ -1235,7 +1317,7 @@ function renderLista(){
           var itemCls = (hasPratos||hasInbox) ? ' from-prato' : (hasImport ? ' from-import' : '');
           html += '<div class="item'+itemCls+'" data-nome="'+esc(nm)+'">'
             +'<div class="item-name">'
-            +'<span>'+esc(nm)+'</span>';
+            +'<span>'+esc(nm)+'</span>'+htmlPreco(nm);
           if(hasPratos || hasInbox || hasImport){
             html += '<span class="item-pratos">';
             if(hasInbox){
@@ -1289,7 +1371,7 @@ function renderLista(){
           // Lista Livre: items "fora" são do catálogo (cinza claro), não vermelho
           var classeFora = ehLivre ? "catalogo" : "desmarcado";
           html += '<div class="item '+classeFora+'" data-nome="'+esc(nm)+'">'
-            +'<div class="item-name"><span>'+esc(nm)+'</span>';
+            +'<div class="item-name"><span>'+esc(nm)+'</span>'+htmlPreco(nm);
           if(hasPratos || hasInbox || hasImport){
             html += '<span class="item-pratos">';
             if(hasInbox){
@@ -1322,7 +1404,7 @@ function renderLista(){
       catalogo.forEach(function(it){
         var nm = itemNome(it);
         html += '<div class="item catalogo" data-nome="'+esc(nm)+'">'
-          +'<div class="item-name"><span>'+esc(nm)+'</span>'
+          +'<div class="item-name"><span>'+esc(nm)+'</span>'+htmlPreco(nm)
           +'<span class="item-pratos" style="color:var(--text3);">'+esc(itemSetor(it))+'</span>'
           +'</div>'
           +(it.custom?'<span class="badge-novo">novo</span>':'')
@@ -1498,8 +1580,15 @@ function renderMercado(){
     var nm = itemNome(it);
     return STATE.lista[nm] && STATE.lista[nm].checked;
   });
+  var mercados = mercadosDaLista(), atual = mercadoSelecionado();
+  // Na busca, procura na lista toda. Item sem mercado aparece em qualquer um.
+  var visiveis = listaAtiva.filter(function(it){
+    var nm = itemNome(it), m = STATE.mercado[nm];
+    if(emBusca || !atual || (m && m.naoTem)) return true;
+    return !STATE.lista[nm].mercado || STATE.lista[nm].mercado === atual;
+  });
   var pend = [], cart = [], naotm = [];
-  listaAtiva.forEach(function(it){
+  visiveis.forEach(function(it){
     var nm = itemNome(it);
     var m = STATE.mercado[nm] || { feito: false, naoTem: false };
     if(m.naoTem) naotm.push(it);
@@ -1527,6 +1616,11 @@ function renderMercado(){
   if(btnRet) btnRet.textContent = todosFechados ? "⊞ expandir" : "⊟ retrair";
 
   var html = "";
+  if(mercados.length){
+    html += '<div class="mercado-chips">' + [""].concat(mercados).map(function(x){
+      return '<button class="mercado-chip'+(x===atual?' active':'')+'" data-mercado="'+esc(x)+'">'+esc(x || "Todos")+'</button>';
+    }).join("") + '</div>';
+  }
   if(!emBusca && !pend.length && !naotm.length && !cart.length){
     html += '<div class="empty" style="padding:40px 20px 16px;">Lista vazia 🛒</div>';
   } else if(!emBusca && !pend.length && !naotm.length){
@@ -1585,7 +1679,7 @@ function renderMercado(){
   }
   document.getElementById("mercado-content").innerHTML = html;
   bindMercadoEvents();
-  var info = cart.length + " de " + listaAtiva.length + " no carrinho";
+  var info = cart.length + " de " + visiveis.length + " no carrinho" + (atual ? " · " + atual : "");
   if(naotm.length > 0) info += " · " + naotm.length + " não encontrado" + (naotm.length>1?"s":"");
   document.getElementById("mercado-info").textContent = info;
 }
@@ -1600,9 +1694,9 @@ function mkResItem(it){
   var html = '<div class="resultado-item'+(teCortes?' item-com-cortes':'')+'" data-nome="'+esc(nm)+'" id="ri-'+k+'">';
   html += '<div style="display:flex;align-items:center;width:100%;gap:10px;">'
     +'<span class="ri-qty">'+pad2(e.qty)+'</span>'
-    +'<div class="ri-nome"><span>'+esc(nm)+'</span>';
+    +'<div class="ri-nome"><span>'+esc(nm)+'</span>'+htmlPreco(nm, mercadoSelecionado() || e.mercado);
   html += '</div>'
-    +'<button class="ri-naotm" data-naotm="'+esc(nm)+'" title="Não tem">✕</button>'
+    +'<button class="ri-naotm" data-naotm="'+esc(nm)+'" title="Não achei">✕</button>'
     +'</div>';
   if(teCortes){
     var corteSel = e.corteEscolhido || cortes[0];
@@ -1643,7 +1737,7 @@ function mkResItemCatalogo(it){
   var k = chave(nm);
   return '<div class="resultado-item catalogo-item" id="ri-cat-'+k+'">'
     +'<span class="ri-setor-badge">'+esc(itemSetor(it))+'</span>'
-    +'<span class="ri-nome"><span>'+esc(nm)+'</span></span>'
+    +'<span class="ri-nome"><span>'+esc(nm)+'</span>'+htmlPreco(nm)+'</span>'
     +'<button class="ri-add" data-addcat="'+esc(nm)+'" title="Adicionar à lista">+</button>'
     +'</div>';
 }
@@ -1672,6 +1766,9 @@ function bindMercadoEvents(){
       salvarEstado();
       renderMercado();
     });
+  });
+  document.querySelectorAll("#mercado-content [data-mercado]").forEach(function(el){
+    el.addEventListener("click", function(e){ e.stopPropagation(); escolherMercado(el.dataset.mercado); });
   });
   document.querySelectorAll("#mercado-content [data-addcat]").forEach(function(el){
     el.addEventListener("click", function(e){ e.stopPropagation(); adicionarDoCatalogo(el.dataset.addcat); });
@@ -1723,6 +1820,23 @@ function toggleFeito(nome){
 function toggleNaoTem(nome){
   blurBuscaAtiva();
   if(!STATE.mercado[nome]) STATE.mercado[nome] = { feito: false, naoTem: false };
+  var atual = mercadoSelecionado(), e = STATE.lista[nome];
+  if(atual && e && e.mercado){
+    var todos = mercadosDaLista();
+    var pulados = e.pulados || [];
+    if(pulados.indexOf(atual) < 0) pulados = pulados.concat(atual);
+    var i = todos.indexOf(atual);
+    var prox = todos.slice(i+1).concat(todos.slice(0,i)).filter(function(x){ return pulados.indexOf(x) < 0; })[0];
+    e.pulados = pulados;
+    if(prox){
+      e.mercado = prox;
+      STATE.mercado[nome].feito = false;
+      salvarEstado();
+      renderMercado();
+      toast(nome + " passou para " + prox);
+      return;
+    }
+  }
   STATE.mercado[nome].naoTem = true;
   STATE.mercado[nome].feito = false;
   salvarEstado();
@@ -1733,6 +1847,10 @@ function voltarDaNaoTem(nome){
   blurBuscaAtiva();
   if(!STATE.mercado[nome]) return;
   STATE.mercado[nome].naoTem = false;
+  if(STATE.lista[nome] && STATE.lista[nome].pulados){
+    STATE.lista[nome].mercado = STATE.lista[nome].pulados[0];
+    delete STATE.lista[nome].pulados;
+  }
   salvarEstado();
   renderMercado();
 }
@@ -1888,6 +2006,16 @@ function _contarItensTexto(txt){
 
 // Faz o parse do texto e ADICIONA os itens em STATE.lista.
 // Não mexe na identidade da lista. Retorna { found, naoReconhecidos }.
+var MERCADOS = ["Savegnago", "Assaí", "Atacadão", "Examine", "Brasil Frios", "Internet"];
+var RE_MERCADO = new RegExp("\\s*\\((" + MERCADOS.join("|") + ")(?:\\s+(R\\$[^()]*))?\\)\\s*$", "i");
+function _aplicarMercado(e, mercado, esperado){
+  if(!mercado) return;
+  e.mercado = mercado;
+  delete e.pulados;
+  e.precos = {};
+  if(esperado) e.precos[mercado] = esperado;
+}
+
 function _parseTextoParaLista(txt){
   var lines = (txt || "").split("\n");
   var found = 0, naoReconhecidos = [];
@@ -1900,10 +2028,18 @@ function _parseTextoParaLista(txt){
     if(!m) return;
     var qty = m[1] ? parseInt(m[1], 10) : 1;
     var nome = m[2].trim();
+    // "(Mercado)" ou "(Mercado R$ 3,65/kg)" no final: onde comprar e preço do encarte
+    var mm = nome.match(RE_MERCADO), mercado = null, esperado = null;
+    if(mm){
+      nome = nome.slice(0, mm.index).trim();
+      mercado = MERCADOS.filter(function(x){ return x.toLowerCase() === mm[1].toLowerCase(); })[0];
+      esperado = mm[2] ? mm[2].trim() : null;
+    }
     // Remove "(corte)" no final se houver
     var corteMatch = nome.match(/^(.+?)\s*\((.+)\)\s*$/);
     var corte = null;
-    if(corteMatch){ nome = corteMatch[1].trim(); corte = corteMatch[2].trim(); }
+    // Parênteses que fazem parte do nome do item ("Banana nanica (penca)") não são corte
+    if(corteMatch && !getItemByNome(nome)){ nome = corteMatch[1].trim(); corte = corteMatch[2].trim(); }
     var it = todosItens().find(function(x){ return itemNome(x).toLowerCase() === nome.toLowerCase(); });
     if(it){
       var nm = itemNome(it);
@@ -1911,12 +2047,14 @@ function _parseTextoParaLista(txt){
       else { STATE.lista[nm].checked = true; STATE.lista[nm].qty = qty; }
       if(corte) STATE.lista[nm].corteEscolhido = corte;
       STATE.lista[nm].fromImport = true;
+      _aplicarMercado(STATE.lista[nm], mercado, esperado);
       found++;
     } else {
       // Item não está na fonte da verdade — cria custom
       var novo = { "Nome do Item": nome, "Local em Casa": "Outros", "Setor no Mercado": "Outros", "Cortes": "", custom: true };
       STATE.itensCustom.push(novo);
       STATE.lista[nome] = { qty: qty, checked: true, fromPratos: [], fromImport: true };
+      _aplicarMercado(STATE.lista[nome], mercado, esperado);
       naoReconhecidos.push(nome);
       found++;
     }
@@ -1927,7 +2065,7 @@ function _parseTextoParaLista(txt){
 // Importa o texto como uma NOVA lista livre (nomeável e salvável na Home)
 function importarComoNovaLista(txt){
   if(STATE.listas.length >= 5){
-    alert("Limite de 5 listas salvas atingido. Apague ou finalize alguma primeiro.");
+    avisar("Limite de 5 listas atingido", "Apague ou finalize uma lista na Home antes de criar outra.");
     return;
   }
   if(!STATE.perfil){ trocarPerfil(); return; }
@@ -2097,6 +2235,17 @@ function comLoading(msg, promise){
   return promise.finally(esconderLoading);
 }
 
+// Aviso de uma opção só. Usa o modal do app em vez do alert() nativo: o alert
+// BLOQUEIA a página inteira (chegou a congelar o app durante a investigação da
+// v2.4.1) e não dá pra estilizar.
+function avisar(titulo, texto){
+  return confirmar({
+    titulo: titulo,
+    texto: texto,
+    opcoes: [{ label: "Ok", valor: true, estilo: "primario" }]
+  });
+}
+
 var _toastTimer = null;
 function toast(msg){
   var el = document.getElementById("toast");
@@ -2177,11 +2326,20 @@ function confirmar(opts){
 // ============================================================
 // LISTAS SALVAS (backend)
 // ============================================================
+// true quando o cache de listas na tela NÃO reflete a planilha (o load falhou).
+// A Home usa isso pra avisar em vez de exibir dado velho como se fosse verdade —
+// era o que fazia o usuário achar que apagou uma lista que continuava lá.
+var listasDesatualizadas = false;
+
 function carregarListas(){
-  return apiGet("loadListas").then(function(data){
+  return _comRetry(function(){ return apiGet("loadListas"); }).then(function(data){
     STATE.listas = (data && data.listas) || [];
+    listasDesatualizadas = false;
     salvarEstado();
-  }).catch(function(err){ console.warn("Erro listas:", err.message); });
+  }).catch(function(err){
+    listasDesatualizadas = true;
+    console.warn("Erro listas:", err.message);
+  });
 }
 
 function carregarHistorico(){
@@ -2241,7 +2399,19 @@ function salvarListaAtiva(){
     autor: STATE.perfil || "?",
     estado: _estadoListaAtual()
   };
-  _saveEmVoo = apiPost("saveLista", { lista: lista }).then(function(resp){
+  _saveEmVoo = _comRetry(function(){ return apiPost("saveLista", { lista: lista }); })
+    .catch(function(err){
+      // Última cartada antes de dizer "falhou": o backend costuma GRAVAR e não
+      // conseguir responder. Se a lista já está na planilha, foi sucesso — dizer
+      // que falhou é o que faz o usuário tentar de novo e duplicar (v2.4.1).
+      if(!_ehFalhaTransitoria(err)) throw err;
+      return apiGet("loadListas").then(function(d){
+        var achou = (d.listas || []).filter(function(l){ return l.id === lista.id; })[0];
+        if(achou) return { ok: true, id: lista.id, reconciliado: true };
+        throw err;
+      }, function(){ throw err; });
+    })
+    .then(function(resp){
     if(resp.id){
       STATE.listaAtivaId = resp.id;
       // Atualiza cache local
@@ -2267,21 +2437,48 @@ function salvarListaAtiva(){
 }
 
 function deletarListaSalva(id){
-  return apiPost("deleteLista", { id: id }).then(function(){
-    STATE.listas = STATE.listas.filter(function(l){ return l.id !== id; });
-    salvarEstado();
-  });
+  return _comRetry(function(){ return apiPost("deleteLista", { id: id }); })
+    .catch(function(err){
+      // Mesma lógica do save: pode ter apagado e não conseguido responder.
+      if(!_ehFalhaTransitoria(err)) throw err;
+      return apiGet("loadListas").then(function(d){
+        var aindaLa = (d.listas || []).some(function(l){ return l.id === id; });
+        if(aindaLa) throw err;
+        return { ok: true, reconciliado: true };
+      }, function(){ throw err; });
+    })
+    .then(function(){
+      STATE.listas = STATE.listas.filter(function(l){ return l.id !== id; });
+      salvarEstado();
+    });
 }
 
 // ============================================================
 // FLUXO: criar/abrir/descartar/finalizar listas
 // ============================================================
 function novaLista(tipo){
-  if(STATE.listas.length >= 5){
-    alert("Limite de 5 listas salvas atingido. Apague ou finalize alguma primeiro.");
-    return;
-  }
   if(!STATE.perfil){ trocarPerfil(); return; }
+  // O limite de 5 é da PLANILHA, não do cache local. Antes isto contava
+  // `STATE.listas`, que fica velho sempre que o backend falha — dava os dois
+  // erros: "limite atingido" com a planilha vazia, e criar lista nova quando a
+  // planilha já estava cheia (aí o save morria em `limite_atingido`).
+  comLoading("Conferindo listas…", carregarListas()).then(function(){
+    if(listasDesatualizadas){
+      avisar("Servidor não respondeu",
+        "Não deu pra conferir quantas listas existem.\n\nCriar uma agora pode esbarrar no limite de 5. Tente de novo daqui a pouco.");
+      return;
+    }
+    if(STATE.listas.length >= 5){
+      renderHome();
+      avisar("Limite de 5 listas atingido",
+        "Apague ou finalize uma lista aqui na Home antes de criar outra.");
+      return;
+    }
+    _iniciarNovaLista(tipo);
+  });
+}
+
+function _iniciarNovaLista(tipo){
   STATE.listaAtivaId = null;
   STATE.tipoListaAtiva = tipo;
   STATE.nomeListaAtiva = "";
@@ -2336,7 +2533,7 @@ function descartarListaAtiva(){
     if(!STATE.listaAtivaId){ _sairParaHome(); return; }
     comLoading("Descartando…", deletarListaSalva(STATE.listaAtivaId))
       .then(_sairParaHome)
-      .catch(function(err){ alert(msgErro(err, "descartar a lista")); });
+      .catch(function(err){ avisar("Não deu pra descartar", msgErro(err, "descartar a lista")); });
   });
 }
 
@@ -2356,7 +2553,7 @@ function voltarParaHome(){
         // catch (senão a falha some calada e parece que o botão não faz nada).
         comLoading("Salvando lista…", salvarListaAtiva())
           .then(_sairParaHome)
-          .catch(function(err){ alert(msgErro(err, "salvar")); });
+          .catch(function(err){ avisar("Não deu pra salvar", msgErro(err, "salvar")); });
       } else if(escolha === "descartar"){
         _sairParaHome();
       }
@@ -2411,8 +2608,17 @@ function renderHome(){
         +'</div></div>';
     });
   }
+  // Avisa quando o que está na tela pode não ser o que está na planilha. Sem
+  // isso a Home mostrava dado velho com cara de verdade — o usuário apagava uma
+  // lista que continuava lá e depois levava `limite_atingido` sem entender.
+  if(listasDesatualizadas){
+    listasHtml = '<div class="aviso-sync">⚠️ Não consegui falar com o servidor. '
+      + 'Esta lista pode estar desatualizada. '
+      + '<button onclick="recarregarListas()">tentar de novo</button></div>' + listasHtml;
+  }
   document.getElementById("home-listas-content").innerHTML = listasHtml;
-  document.getElementById("home-listas-count").textContent = STATE.listas.length ? "(" + STATE.listas.length + "/5)" : "";
+  document.getElementById("home-listas-count").textContent =
+    (listasDesatualizadas ? "(?/5)" : (STATE.listas.length ? "(" + STATE.listas.length + "/5)" : ""));
 
   // Histórico
   var histHtml = "";
@@ -2440,6 +2646,13 @@ function renderHome(){
   atualizarIndicadorPerfil();
 }
 
+function recarregarListas(){
+  comLoading("Atualizando…", carregarListas()).then(function(){
+    renderHome();
+    if(!listasDesatualizadas) toast("Listas atualizadas ✓");
+  });
+}
+
 function confirmarDeleteLista(id){
   var lista = STATE.listas.find(function(l){ return l.id === id; });
   confirmar({
@@ -2458,7 +2671,7 @@ function confirmarDeleteLista(id){
       renderHome();
       toast("Lista apagada");
     }).catch(function(err){
-      alert(msgErro(err, "apagar a lista") + "\n\nA lista continua salva — tente de novo.");
+      avisar("Não deu pra apagar", msgErro(err, "apagar a lista") + "\n\nA lista continua salva — tente de novo.");
     });
   });
 }
@@ -2499,7 +2712,7 @@ function renderInboxScreen(){
       var k = chave(it.id);
       var quando = it.timestamp ? new Date(it.timestamp).toLocaleDateString("pt-BR") : "";
       html += '<div class="item" data-nome="'+esc(it.item)+'">'
-        +'<div class="item-name"><span>'+esc(it.item)+'</span>'
+        +'<div class="item-name"><span>'+esc(it.item)+'</span>'+htmlPreco(it.item)
         +'<span class="item-pratos"><span class="item-autor">📥 '+esc(it.adicionado_por||"?")+'</span> · '+quando+'</span>'
         +'</div>'
         +'<div class="qty-wrap">'
@@ -2522,7 +2735,7 @@ function renderInboxScreen(){
         var safeNm = esc(nm).replace(/\'/g,"\\\\'");
         html += '<div class="resultado-item catalogo-item" onclick="addAoLembradosDoCatalogo(\''+safeNm+'\')">'
           +'<span class="ri-setor-badge">'+esc(itemSetor(it))+'</span>'
-          +'<span class="ri-nome"><span>'+esc(nm)+'</span></span>'
+          +'<span class="ri-nome"><span>'+esc(nm)+'</span>'+htmlPreco(nm)+'</span>'
           +'<button class="ri-add" onclick="event.stopPropagation();addAoLembradosDoCatalogo(\''+safeNm+'\')" title="Adicionar">+</button>'
           +'</div>';
       });
@@ -2722,7 +2935,7 @@ function salvarESair(){
     _sairParaHome();
   }).catch(function(err){
     // Falhou: NÃO sai da tela. A lista fica aberta pro usuário tentar de novo.
-    alert(msgErro(err, "salvar"));
+    avisar("Não deu pra salvar", msgErro(err, "salvar"));
   });
 }
 
@@ -2733,7 +2946,7 @@ function salvarSemSair(){
     atualizarFooterLista();
     toast("Lista salva ✓");
   }).catch(function(err){
-    alert(msgErro(err, "salvar"));
+    avisar("Não deu pra salvar", msgErro(err, "salvar"));
   });
 }
 
@@ -2865,7 +3078,7 @@ function _executarFinalizacao(feitos, naoEnc, pendentes, pra_inbox){
     return Promise.all([carregarInbox(), carregarListas(), carregarHistorico()]);
   }).catch(function(err){
     console.warn("Erro ao finalizar:", err.message);
-    alert("A compra foi fechada aqui no aparelho, mas o servidor não confirmou.\n\n"
+    avisar("Compra fechada, servidor não confirmou", "A compra foi fechada aqui no aparelho.\n\n"
       + msgErro(err, "registrar a compra")
       + "\n\nO Histórico e os Lembrados podem não ter sido atualizados.");
   });
