@@ -2,6 +2,12 @@
 
 Histórico de mudanças importantes do projeto. Padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [2.10.0] — 2026-12-17
+
+### Adicionado
+- Senha para gravar (propriedade `SENHA_ESCRITA` do Apps Script), pedida uma vez por aparelho.
+- "Onde comprar" automático: ação `aplicarOfertas` grava mercado, preço e validade na lista, com a tag "✨ Claude".
+
 ## [2.9.0] — 2026-12-17
 
 ### Adicionado

@@ -50,7 +50,7 @@ function doGet(e) {
   if (params.token !== TOKEN) return jsonOut({ error: "invalid_token" });
   try {
     switch (params.action) {
-      case "ping":          return jsonOut({ ok: true, version: "2.9" });
+      case "ping":          return jsonOut({ ok: true, version: "2.10" });
       case "loadItens":     return jsonOut({ itens: getItens() });
       case "historicoPreco": return jsonOut({ compras: getHistoricoPreco(params.nome) });
       case "loadAll":       return jsonOut({ inbox: getInbox(), listas: getListas(), historico: getHistorico() });
@@ -69,6 +69,10 @@ function doPost(e) {
   try { data = JSON.parse(e.postData.contents); }
   catch (err) { return jsonOut({ error: "invalid_json" }); }
   if (data.token !== TOKEN) return jsonOut({ error: "invalid_token" });
+  // Senha de escrita: fica nas Propriedades do script, nunca no código público.
+  // Enquanto a propriedade SENHA_ESCRITA não existir, gravar continua liberado.
+  const senha = PropertiesService.getScriptProperties().getProperty("SENHA_ESCRITA");
+  if (senha && data.senha !== senha) return jsonOut({ error: "senha_invalida" });
   try {
     switch (data.action) {
       case "setup":            return jsonOut(setupSheets());
@@ -81,6 +85,7 @@ function doPost(e) {
       case "salvarItem":       return jsonOut(comTrava(() => salvarItem(data.original, data.item)));
       case "excluirItem":      return jsonOut(comTrava(() => excluirItem(data.nome, data.excluido)));
       case "registrarPrecos":  return jsonOut(comTrava(() => registrarPrecos(data.compras)));
+      case "aplicarOfertas":   return jsonOut(comTrava(() => aplicarOfertas(data.id, data.itens, data.origem)));
       case "finalizarLista":   return jsonOut(finalizarLista(data.id, data.dados));
       default:                 return jsonOut({ error: "unknown_action", action: data.action });
     }
@@ -412,7 +417,7 @@ function getHistorico() {
 // LISTA MESTRA (aba Itens) — colunas achadas pelo nome do cabeçalho
 // ============================================================
 const SHEET_ITENS = "Itens";
-const CAMPOS_ITEM = ["Nome do Item", "Local em Casa", "Setor no Mercado", "Cortes", "tags"];
+const CAMPOS_ITEM = ["Nome do Item", "Local em Casa", "Setor no Mercado", "Cortes", "tags", "Peso Médio g"];
 
 function comTrava(fn) {
   const trava = LockService.getScriptLock();
@@ -535,6 +540,49 @@ function registrarPrecos(compras) {
   });
   if (rows.length) sh.getRange(sh.getLastRow() + 1, 1, rows.length, PRECOS_HEADERS.length).setValues(rows);
   return { ok: true, added: rows.length };
+}
+
+// ============================================================
+// ONDE COMPRAR — grava mercado, preço e validade numa lista salva
+// itens: [{nome, mercado, preco, validade, corte}]
+// ============================================================
+function aplicarOfertas(id, itens, origem) {
+  if (!id || !itens || !itens.length) return { error: "id_e_itens_required" };
+  const sh = SpreadsheetApp.getActive().getSheetByName(SHEET_LISTAS);
+  if (!sh || sh.getLastRow() < 2) return { error: "not_found" };
+  const ids = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues();
+  const i = ids.findIndex(r => r[0] === id);
+  if (i < 0) return { error: "not_found" };
+  const linha = i + 2;
+  const estado = safeParse(sh.getRange(linha, 5).getValue()) || {};
+  const lista = estado.lista || {};
+  const nomes = {};
+  Object.keys(lista).forEach(n => { nomes[n.toLowerCase()] = n; });
+  const vistos = {}, fora = [];
+  itens.forEach(x => {
+    const nome = nomes[String(x.nome || "").trim().toLowerCase()];
+    if (!nome || !x.mercado) { fora.push(x.nome); return; }
+    const e = lista[nome];
+    if (!vistos[nome]) {
+      delete e.ofertas; delete e.validades; delete e.movido; delete e.pulados; delete e.corteManual;
+      e.mercado = x.mercado;
+      e.precos = {};
+      if (x.preco) e.precos[x.mercado] = x.preco;
+      if (x.validade) { e.validades = {}; e.validades[x.mercado] = x.validade; }
+      if (x.corte) e.corteEscolhido = x.corte;
+      e.origem = origem || "Claude";
+      vistos[nome] = true;
+    }
+    if (x.corte) {
+      if (!e.ofertas) e.ofertas = {};
+      e.ofertas[x.corte] = { mercado: x.mercado, preco: x.preco || "", validade: x.validade || "" };
+    }
+  });
+  estado.lista = lista;
+  sh.getRange(linha, 5).setValue(JSON.stringify(estado));
+  sh.getRange(linha, 7).setValue(new Date());
+  SpreadsheetApp.flush();
+  return { ok: true, aplicados: Object.keys(vistos).length, fora: fora };
 }
 
 // ============================================================

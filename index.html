@@ -191,6 +191,7 @@
   .item,.resultado-item{-webkit-touch-callout:none;-webkit-user-select:none;}
   .corte-info{font-size:11px;color:var(--text3);font-weight:400;font-family:'DM Mono',monospace;}
   #item-overlay{z-index:290;}
+  #senha-overlay{z-index:400;}
   .mestra-campo{display:block;font-size:12px;color:var(--text3);margin:10px 0 4px;}
   .mestra-input{width:100%;padding:10px 12px;font-size:15px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);color:var(--text);font-family:'DM Sans',sans-serif;box-sizing:border-box;}
   .mestra-checks{display:flex;gap:18px;margin:12px 0 16px;font-size:14px;}
@@ -243,7 +244,7 @@
 .nao-achados-btn{margin:4px 0 2px;padding:6px 12px;border:1px dashed var(--orange-border);border-radius:999px;background:transparent;color:var(--orange);font:inherit;font-size:12px;}
 .nao-achados-btn.ligado{background:var(--orange-bg);border-style:solid;}
 #mercado-info{white-space:pre-line;}
-.tag-vence{background:#FDE8E8;color:#B42318;border-color:#F5B5B0;margin-right:4px;}
+.tag-nao-achado.tag-vence{background:#FDE8E8;color:#B42318;border-color:#F5B5B0;margin-right:4px;}
 .tag-nao-achado{display:inline-block;align-self:flex-start;width:max-content;font-size:10px;background:var(--orange-bg);color:var(--orange);border:1px solid var(--orange-border);border-radius:4px;padding:1px 5px;margin-top:3px;font-family:'DM Mono',monospace;}
 .ri-naotm.marcado{background:var(--orange-bg);color:var(--orange);}
 </style>
@@ -404,6 +405,17 @@
 <div class="toast" id="toast"></div>
 
 <!-- ============ MODAL DE INPUT (nome + checkbox opcional) ============ -->
+<div class="perfil-overlay" id="senha-overlay">
+  <div class="perfil-modal">
+    <h2>Senha</h2>
+    <p id="senha-texto"></p>
+    <input type="password" id="senha-campo" class="mestra-input" autocomplete="current-password" style="margin:10px 0 14px;">
+    <div class="perfil-opcoes">
+      <button class="perfil-opt" id="senha-ok" style="border-color:var(--accent);background:var(--accent);color:var(--accent-fg);">Continuar</button>
+      <button class="perfil-opt" id="senha-cancelar">Cancelar</button>
+    </div>
+  </div>
+</div>
 <div class="perfil-overlay" id="input-overlay">
   <div class="perfil-modal">
     <h2 id="input-titulo">…</h2>
@@ -575,7 +587,7 @@ var APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw7dA8uPh5Gi7AG8-
 var APPS_SCRIPT_TOKEN = "mlist-x9k2-2026";
 
 // Versão do app — mostrada no rodapé da Home
-var APP_VERSION = "2.9.0";
+var APP_VERSION = "2.10.0";
 
 // Teto de espera das chamadas ao Apps Script. O backend é ERRÁTICO: medido em
 // 05/08/2026 na mesma janela de minutos — ping em 1,1s, deletes em 7-12s, um
@@ -648,8 +660,50 @@ function apiGet(action, params){
   });
 }
 
+// Senha de escrita: pedida quando o servidor exigir e guardada só neste aparelho.
+var SENHA_KEY = "mercado_senha";
+var _pedindoSenha = null;
+function lerSenha(){ try { return localStorage.getItem(SENHA_KEY) || ""; } catch(e){ return ""; } }
+function pedirSenha(){
+  if(_pedindoSenha) return _pedindoSenha;
+  _pedindoSenha = new Promise(function(resolve){
+    var tela = document.getElementById("senha-overlay"), campo = document.getElementById("senha-campo");
+    document.getElementById("senha-texto").textContent = lerSenha() ? "Senha incorreta. Tente de novo." : "Digite a senha para salvar. Só pede uma vez neste aparelho.";
+    campo.value = "";
+    function fechar(ok){
+      var v = campo.value.trim();
+      if(ok && !v) return;
+      tela.classList.remove("open");
+      _pedindoSenha = null;
+      if(ok){ try { localStorage.setItem(SENHA_KEY, v); } catch(e){} }
+      resolve(ok ? v : "");
+    }
+    document.getElementById("senha-ok").onclick = function(){ fechar(true); };
+    document.getElementById("senha-cancelar").onclick = function(){ fechar(false); };
+    campo.onkeydown = function(ev){ if(ev.key === "Enter") fechar(true); };
+    tela.classList.add("open");
+    campo.focus();
+  });
+  return _pedindoSenha;
+}
+
 function apiPost(action, body){
+  var usada = lerSenha();
+  return _postar(action, body).catch(function(err){
+    if(String(err && err.message).indexOf("senha_invalida") < 0) throw err;
+    // Outra chamada pode já ter recebido a senha certa: tenta com ela antes de perguntar.
+    var proxima = lerSenha() !== usada ? Promise.resolve(lerSenha()) : pedirSenha();
+    return proxima.then(function(s){
+      if(!s) throw err;
+      return apiPost(action, body);
+    });
+  });
+}
+
+function _postar(action, body){
   body = body || {};
+  var s = lerSenha();
+  if(s) body.senha = s;
   body.action = action;
   body.token = APPS_SCRIPT_TOKEN;
   // text/plain evita CORS preflight (simple request)
@@ -670,6 +724,8 @@ function apiPost(action, body){
 // Traduz erro técnico do backend em mensagem que o usuário entende.
 function msgErro(err, oQue){
   var m = (err && err.message) || String(err || "");
+  if(m.indexOf("senha_invalida") >= 0)
+    return "Senha não informada ou incorreta.\n\nNada foi gravado; o que está na tela continua aqui.";
   if(m.indexOf("limite_atingido") >= 0)
     return "Você já tem 5 listas salvas — esse é o limite.\n\nApague ou finalize uma lista na Home pra liberar espaço. Esta lista continua aberta aqui, nada foi perdido.";
   if(m.indexOf("tempo_esgotado") >= 0)
@@ -1502,7 +1558,7 @@ function renderLista(){
           var k = chave(nm);
           var hasPratos = e.fromPratos && e.fromPratos.length > 0;
           var hasInbox = e.fromInbox && e.fromInbox.length > 0;
-          var hasImport = !!e.fromImport;
+          var hasImport = !!e.fromImport || !!e.origem;
           var itemCls = (hasPratos||hasInbox) ? ' from-prato' : (hasImport ? ' from-import' : '');
           html += '<div class="item'+itemCls+'" data-nome="'+esc(nm)+'">'
             +'<div class="item-name">'
@@ -1517,7 +1573,7 @@ function renderLista(){
               });
             }
             if(hasImport){
-              html += '<span class="item-importado">📋 importado</span>';
+              html += e.origem ? '<span class="item-importado">✨ '+esc(e.origem)+'</span>' : '<span class="item-importado">📋 importado</span>';
             }
             if(hasPratos){
               html += e.fromPratos.map(function(p){ return '<span class="pp-badge">'+esc(p)+'</span>'; }).join('');
@@ -1556,7 +1612,7 @@ function renderLista(){
           var e = STATE.lista[nm] || {};
           var hasPratos = e.fromPratos && e.fromPratos.length > 0;
           var hasInbox = e.fromInbox && e.fromInbox.length > 0;
-          var hasImport = !!e.fromImport;
+          var hasImport = !!e.fromImport || !!e.origem;
           // Lista Livre: items "fora" são do catálogo (cinza claro), não vermelho
           var classeFora = ehLivre ? "catalogo" : "desmarcado";
           html += '<div class="item '+classeFora+'" data-nome="'+esc(nm)+'">'
@@ -1569,7 +1625,7 @@ function renderLista(){
               Object.keys(autores).forEach(function(a){ html += '<span class="item-autor">📥 '+esc(a)+'</span>'; });
             }
             if(hasImport){
-              html += '<span class="item-importado">📋 importado</span>';
+              html += e.origem ? '<span class="item-importado">✨ '+esc(e.origem)+'</span>' : '<span class="item-importado">📋 importado</span>';
             }
             if(hasPratos){
               html += e.fromPratos.map(function(p){ return '<span class="pp-badge">'+esc(p)+'</span>'; }).join('');
@@ -2582,6 +2638,7 @@ function _aplicarMercado(e, mercado, esperado){
   if(!mercado) return;
   e.mercado = mercado;
   delete e.pulados;
+  delete e.origem;
   e.precos = {};
   if(esperado) e.precos[mercado] = esperado;
 }
