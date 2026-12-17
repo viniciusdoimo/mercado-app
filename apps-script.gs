@@ -50,7 +50,7 @@ function doGet(e) {
   if (params.token !== TOKEN) return jsonOut({ error: "invalid_token" });
   try {
     switch (params.action) {
-      case "ping":          return jsonOut({ ok: true, version: "2.12" });
+      case "ping":          return jsonOut({ ok: true, version: "2.13" });
       case "loadItens":     return jsonOut({ itens: getItens() });
       case "historicoPreco": return jsonOut({ compras: getHistoricoPreco(params.nome, params.variacao, params.padrao) });
       case "loadAll":       return jsonOut({ inbox: getInbox(), listas: getListas(), historico: getHistorico() });
@@ -578,6 +578,32 @@ function aplicarOfertas(id, itens, origem) {
   const nomes = {};
   Object.keys(lista).forEach(n => { nomes[n.toLowerCase()] = n; });
   const vistos = {}, fora = [];
+  // Sugestões: ofertas fora da lista. Cada envio substitui as não aceitas.
+  const sugestoes = itens.filter(x => x.sugestao);
+  itens = itens.filter(x => !x.sugestao);
+  let sugeridas = 0;
+  if (sugestoes.length) {
+    Object.keys(lista).forEach(n => {
+      if (lista[n].sugestao && !lista[n].checked) { delete lista[n]; delete nomes[n.toLowerCase()]; }
+    });
+    const catalogo = {};
+    getItens().forEach(it => {
+      const n = String(it["Nome do Item"] || "").trim();
+      if (n) catalogo[n.toLowerCase()] = n;
+    });
+    sugestoes.forEach(x => {
+      const chave = String(x.nome || "").trim().toLowerCase();
+      const nome = nomes[chave] || catalogo[chave];
+      if (!nome || !x.mercado || (lista[nome] && lista[nome].checked)) { fora.push(x.nome); return; }
+      const e = { qty: x.qty || 1, checked: false, fromPratos: [], fromInbox: [], sugestao: true,
+        mercado: x.mercado, precos: {}, origem: origem || "Claude" };
+      if (x.preco) e.precos[x.mercado] = x.preco;
+      if (x.validade) { e.validades = {}; e.validades[x.mercado] = x.validade; }
+      if (x.variacao) e.corteEscolhido = x.variacao;
+      lista[nome] = e;
+      sugeridas++;
+    });
+  }
   itens.forEach(x => {
     const nome = nomes[String(x.nome || "").trim().toLowerCase()];
     if (!nome || !x.mercado) { fora.push(x.nome); return; }
@@ -601,7 +627,7 @@ function aplicarOfertas(id, itens, origem) {
   sh.getRange(linha, 5).setValue(JSON.stringify(estado));
   sh.getRange(linha, 7).setValue(new Date());
   SpreadsheetApp.flush();
-  return { ok: true, aplicados: Object.keys(vistos).length, fora: fora };
+  return { ok: true, aplicados: Object.keys(vistos).length, sugeridas: sugeridas, fora: fora };
 }
 
 // ============================================================

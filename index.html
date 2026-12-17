@@ -260,6 +260,9 @@
 .var-linha select{padding-left:2px;padding-right:0;}
 .var-linha input[type=radio]{width:22px;height:22px;}
 .var-linha button{width:34px;height:36px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);color:var(--red);font-size:15px;}
+.sug-tag{font-size:10px;color:var(--text2);border:1px dashed var(--border);border-radius:4px;padding:0 5px;}
+.sug-block{border:1px dashed var(--border);border-radius:var(--radius-sm);padding:4px 8px 8px;margin-bottom:10px;}
+.sug-info{display:block;font-size:12px;color:var(--text2);}
 .var-dica{font-size:11px;color:var(--text3);margin:0 0 6px;}
 .qtd-passo{display:flex;align-items:center;justify-content:center;gap:14px;margin:6px 0 18px;}
 .qtd-passo button{width:56px;height:56px;font-size:28px;border:1.5px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text);}
@@ -659,7 +662,7 @@ var APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw7dA8uPh5Gi7AG8-
 var APPS_SCRIPT_TOKEN = "mlist-x9k2-2026";
 
 // Versão do app — mostrada no rodapé da Home
-var APP_VERSION = "2.12.1";
+var APP_VERSION = "2.13.0";
 
 // Teto de espera das chamadas ao Apps Script. O backend é ERRÁTICO: medido em
 // 05/08/2026 na mesma janela de minutos — ping em 1,1s, deletes em 7-12s, um
@@ -1659,6 +1662,28 @@ function renderBannerCardapio(){
     +'</div>';
 }
 
+// ---- Sugestões de promoção ----
+// e.sugestao: veio de oferta, não de necessidade. Desmarcada = só sugerida.
+function validadeSugestao(e){ return (e.validades && e.validades[e.mercado]) || ""; }
+function sugestaoVigente(e){
+  var p = String(validadeSugestao(e)).split("/");
+  if(p.length !== 3) return true;
+  var fim = new Date(p[2], p[1] - 1, p[0], 23, 59, 59);
+  return fim >= new Date();
+}
+function sugestoesPendentes(mercado){
+  return todosItens().filter(function(it){
+    var e = STATE.lista[itemNome(it)];
+    return e && e.sugestao && !e.checked && sugestaoVigente(e) && (!mercado || e.mercado === mercado);
+  });
+}
+function textoSugestao(e){
+  var preco = (e.precos && e.precos[e.mercado]) || "";
+  var v = validadeSugestao(e);
+  return [e.mercado, preco, v ? "até " + String(v).slice(0, 5) : ""].filter(Boolean).join(" · ");
+}
+function ehSugestao(nm){ return !!(STATE.lista[nm] && STATE.lista[nm].sugestao); }
+
 function renderLista(){
   renderBannerCardapio();
   // Atualiza título da lista
@@ -1690,6 +1715,8 @@ function renderLista(){
     var nm = itemNome(it);
     var e = STATE.lista[nm];
     if(e && e.checked){ noLista.push(it); return; }
+    // Sugestão pendente tem bloco próprio.
+    if(e && e.sugestao && sugestaoVigente(e)) return;
     var tags = getTagsItem(it);
     var ehManual = tags.indexOf("manual") >= 0;
     var perteceAoTipo = false;
@@ -1718,12 +1745,22 @@ function renderLista(){
     if(ordemLocais.indexOf(loc) < 0) ordemLocais.push(loc);
   });
   var html = "";
-  var ehLivreVazia = STATE.tipoListaAtiva === "livre" && !noLista.length && !emBusca;
+  var sugs = sugestoesPendentes("").filter(function(it){ return !busca || itemNome(it).toLowerCase().indexOf(busca) >= 0; });
+  var ehLivreVazia = STATE.tipoListaAtiva === "livre" && !noLista.length && !emBusca && !sugs.length;
   if(!todos.length){
     html = '<div class="empty">Nenhum item encontrado</div>';
   } else if(ehLivreVazia){
     html = '<div class="empty">Lista vazia ⚡<br><span style="font-size:13px;">Use o campo de busca acima pra adicionar itens.</span></div>';
   } else {
+    if(sugs.length){
+      html += '<div class="sug-block"><div class="bloco-label"><span>💡 Sugestões de promoção (toque pra aceitar)</span><span style="font-weight:400;">'+sugs.length+'</span></div>';
+      sugs.forEach(function(it){
+        var nm = itemNome(it), e = STATE.lista[nm];
+        html += '<div class="item catalogo" data-nome="'+esc(nm)+'"><div class="item-name">'+htmlNome(nm, e)
+          +'<span class="sug-info">'+esc(textoSugestao(e))+'</span></div><div class="qty-wrap"></div></div>';
+      });
+      html += '</div>';
+    }
     // Botão retrair tudo (só faz sentido quando há grupos)
     if(ordemLocais.length > 1){
       var algumExp = ordemLocais.some(function(loc){ return !STATE.colapsadoSel[loc]; });
@@ -1747,7 +1784,7 @@ function renderLista(){
           var k = chave(nm);
           var hasPratos = e.fromPratos && e.fromPratos.length > 0;
           var hasInbox = e.fromInbox && e.fromInbox.length > 0;
-          var hasImport = !!e.fromImport || !!e.origem;
+          var hasImport = !!e.fromImport || !!e.origem || !!e.sugestao;
           var itemCls = (hasPratos||hasInbox) ? ' from-prato' : (hasImport ? ' from-import' : '');
           html += '<div class="item'+itemCls+'" data-nome="'+esc(nm)+'">'
             +'<div class="item-name">'
@@ -1761,7 +1798,8 @@ function renderLista(){
                 html += '<span class="item-autor">📥 '+esc(a)+'</span>';
               });
             }
-            if(hasImport){
+            if(e.sugestao) html += '<span class="sug-tag">💡 sugestão</span>';
+            else if(hasImport){
               html += e.origem ? '<span class="item-importado">✨ '+esc(e.origem)+'</span>' : '<span class="item-importado">📋 importado</span>';
             }
             if(hasPratos){
@@ -1813,7 +1851,8 @@ function renderLista(){
               e.fromInbox.forEach(function(x){ if(x.autor) autores[x.autor] = true; });
               Object.keys(autores).forEach(function(a){ html += '<span class="item-autor">📥 '+esc(a)+'</span>'; });
             }
-            if(hasImport){
+            if(e.sugestao) html += '<span class="sug-tag">💡 sugestão</span>';
+            else if(hasImport){
               html += e.origem ? '<span class="item-importado">✨ '+esc(e.origem)+'</span>' : '<span class="item-importado">📋 importado</span>';
             }
             if(hasPratos){
@@ -1904,7 +1943,7 @@ function menuItem(nome, noMercado){
     if(!(m && m.feito && !m.naoTem)){
       opcoes.push({ label: "Mover para…", valor: "mover" });
       opcoes.push({ label: "Tirar desta lista", valor: "tirar" });
-      opcoes.push({ label: "Mandar para Lembrados", valor: "lembrar" });
+      if(!ehSugestao(nome)) opcoes.push({ label: "Mandar para Lembrados", valor: "lembrar" });
     }
     opcoes.push({ label: "Ver histórico de preço", valor: "historico" });
   } else {
@@ -2351,6 +2390,16 @@ function renderMercado(){
       if(!collN){ naotmF.forEach(function(it){ html += mkResItemNaoTem(it); }); }
       html += '</div>';
     }
+    var sugsM = emBusca ? [] : sugestoesPendentes(atual);
+    if(sugsM.length){
+      html += '<div class="sug-block"><div class="bloco-label"><span>💡 Sugestões de promoção</span><span style="font-weight:400;">'+sugsM.length+'</span></div>';
+      sugsM.forEach(function(it){
+        var nm = itemNome(it), e = STATE.lista[nm];
+        html += '<div class="resultado-item sugestao-item" data-nome="'+esc(nm)+'"><span class="ri-qty">'+pad2(e.qty||1)+htmlUn(nm)+'</span>'
+          +'<span class="ri-nome">'+htmlNome(nm, e)+'<span class="sug-info">'+esc(textoSugestao(e))+'</span></span></div>';
+      });
+      html += '</div>';
+    }
     if(catF.length > 0){
       html += '<div class="catalogo-block">'
         +'<div class="bloco-label catalogo-label">'
@@ -2479,7 +2528,7 @@ function bindMercadoEvents(){
     el.addEventListener("touchmove", function(e){
       if(Math.abs(e.touches[0].clientY - sY) > 8 || Math.abs(e.touches[0].clientX - sX) > 8) mv = true;
     }, { passive: true });
-    if(!el.classList.contains("catalogo-item")) ligarPressaoLonga(el, function(nome){ menuItem(nome, true); });
+    if(!el.classList.contains("catalogo-item") && !el.classList.contains("sugestao-item")) ligarPressaoLonga(el, function(nome){ menuItem(nome, true); });
     el.addEventListener("touchend", function(e){
       if(el._longo){ e.preventDefault(); return; }
       if(mv) return;
@@ -2500,6 +2549,7 @@ function handleMercadoClick(e, el){
     return;
   }
   if(e.target.closest("[data-corte-set]")) return;
+  if(el.classList.contains("sugestao-item")){ aceitarSugestao(el.dataset.nome); return; }
   var naotmBtn = e.target.closest("[data-naotm]");
   var voltaBtn = e.target.closest("[data-volta]");
   if(naotmBtn){ toggleNaoTem(naotmBtn.dataset.naotm); return; }
@@ -2511,6 +2561,16 @@ function handleMercadoClick(e, el){
   requestAnimationFrame(function(){ window.scrollTo(0, sc); });
 }
 
+function aceitarSugestao(nome){
+  var e = STATE.lista[nome];
+  if(!e || e.checked) return;
+  e.checked = true;
+  delete STATE.mercado[nome];
+  salvarEstado();
+  renderMercado();
+  agendarSaveSeFechado();
+  toast(nome + " entrou na lista");
+}
 function toggleFeito(nome){
   blurBuscaAtiva();
   if(!STATE.mercado[nome]) STATE.mercado[nome] = { feito: false, naoTem: false };
@@ -3026,6 +3086,7 @@ function _aplicarMercado(e, mercado, esperado){
   e.mercado = mercado;
   delete e.pulados;
   delete e.origem;
+  delete e.sugestao;
   e.precos = {};
   if(esperado) e.precos[mercado] = esperado;
 }
@@ -4051,11 +4112,18 @@ function finalizarCompra(){
   var foraNet = function(it){ return daNet.indexOf(it) < 0; };
   pendentes = pendentes.filter(foraNet);
   naoEnc = naoEnc.filter(foraNet);
+  // Sugestão não pega só some: nem Lembrados, nem Aguardando Internet.
+  var precisa = function(it){ return !ehSugestao(itemNome(it)); };
+  var sugFora = pendentes.concat(naoEnc, daNet).filter(function(it){ return !precisa(it); }).length;
+  pendentes = pendentes.filter(precisa);
+  naoEnc = naoEnc.filter(precisa);
+  daNet = daNet.filter(precisa);
   var pra_inbox = pendentes.concat(naoEnc);
 
   var texto = feitos.length + " no carrinho (saem da lista)\n"
     + naoEnc.length + " não encontrados (voltam pra Lembrados)\n"
     + pendentes.length + " pendentes (voltam pra Lembrados)"
+    + (sugFora ? "\n" + sugFora + " sugestões não pegas (só saem)" : "")
     + "\n" + linhaTotais(totaisCompra(""))
     + (daNet.length ? "\n" + daNet.length + " da Internet (ficam em Aguardando Internet)" : "");
   confirmar({
