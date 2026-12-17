@@ -572,7 +572,7 @@ var APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw7dA8uPh5Gi7AG8-
 var APPS_SCRIPT_TOKEN = "mlist-x9k2-2026";
 
 // Versão do app — mostrada no rodapé da Home
-var APP_VERSION = "2.7.0";
+var APP_VERSION = "2.8.0";
 
 // Teto de espera das chamadas ao Apps Script. O backend é ERRÁTICO: medido em
 // 05/08/2026 na mesma janela de minutos — ping em 1,1s, deletes em 7-12s, um
@@ -1591,15 +1591,43 @@ function ligarPressaoLonga(el, abrir){
 function menuItem(nome, noMercado){
   blurBuscaAtiva();
   var opcoes = [];
-  if(noMercado) opcoes.push({ label: "Mover para…", valor: "mover", estilo: "primario" });
-  opcoes.push({ label: "Editar item", valor: "editar" });
-  opcoes.push({ label: "Excluir item", valor: "excluir", estilo: "perigo" });
+  var naLista = !!(STATE.lista[nome] && STATE.lista[nome].checked);
+  if(noMercado){
+    // No mercado não se edita nem se mexe na lista mestra.
+    opcoes.push({ label: "Mover para…", valor: "mover", estilo: "primario" });
+    opcoes.push({ label: "Tirar desta lista", valor: "tirar" });
+    opcoes.push({ label: "Mandar para Lembrados", valor: "lembrar" });
+  } else {
+    if(naLista) opcoes.push({ label: "Tirar desta lista", valor: "tirar" });
+    opcoes.push({ label: "Editar item", valor: "editar" });
+    opcoes.push({ label: "Excluir da lista mestra", valor: "excluir", estilo: "perigo" });
+  }
   opcoes.push({ label: "Cancelar", valor: "" });
   confirmar({ titulo: nome, texto: "", opcoes: opcoes }).then(function(v){
     if(v === "mover") menuMover(nome);
+    else if(v === "tirar"){ tirarDaLista(nome, noMercado); toast(nome + " saiu desta lista"); }
+    else if(v === "lembrar") mandarParaLembrados(nome);
     else if(v === "editar") abrirFormItem(nome);
     else if(v === "excluir") excluirDaMestra(nome);
   });
+}
+
+function tirarDaLista(nome, noMercado){
+  if(STATE.lista[nome]){ STATE.lista[nome].checked = false; STATE.lista[nome].qty = 1; }
+  delete STATE.mercado[nome];
+  salvarEstado();
+  if(noMercado){ renderMercado(); agendarSaveSeFechado(); }
+  else renderLista();
+}
+
+function mandarParaLembrados(nome){
+  var e = STATE.lista[nome] || {};
+  var item = getItemByNome(nome);
+  var ja = lembrados().some(function(x){ return x.item.toLowerCase() === nome.toLowerCase(); });
+  var opc = { qty: e.qty || 1, corte: e.corteEscolhido || "", tags: item ? getTagsItem(item) : [] };
+  tirarDaLista(nome, true);
+  if(!ja) adicionarItemAInbox(nome, opc);
+  toast(nome + (ja ? " já está nos Lembrados" : " foi para Lembrados"));
 }
 
 function menuMover(nome){
@@ -1620,7 +1648,7 @@ function moverItem(nome, mercado){
   if(!e) return;
   if(mercado) e.mercado = mercado; else delete e.mercado;
   e.movido = true;
-  if(STATE.mercado[nome]) STATE.mercado[nome].naoTem = false;
+  if(STATE.mercado[nome]){ STATE.mercado[nome].naoTem = false; delete STATE.mercado[nome].naoEm; }
   salvarEstado();
   renderMercado();
   toast(nome + " → " + (mercado || "sem mercado"));
@@ -1779,22 +1807,24 @@ function renderMercado(){
   });
   var mercados = mercadosDaLista(), atual = mercadoSelecionado();
   // Na busca, procura na lista toda. Item sem mercado aparece em qualquer um.
+  // Não achado marcado nesta aba (em "Todos" ou sem mercados, qualquer um).
+  function naoAchadoAqui(m){ return !atual || !mercados.length || (m.naoEm || []).indexOf(atual) >= 0; }
   var visiveis = listaAtiva.filter(function(it){
     var nm = itemNome(it), m = STATE.mercado[nm];
     if(emBusca || !atual) return true;
     var alvos = mercadosDoItem(STATE.lista[nm]);
-    if(m && m.naoTem) return mercados.length ? !!STATE.verNaoAchados : true;
+    if(m && m.naoTem) return naoAchadoAqui(m) || !!STATE.verNaoAchados;
     if(m && m.feito && m.onde) return m.onde === atual;
     return !alvos.length || alvos.indexOf(atual) >= 0;
   });
-  // Quantos não achados existem (mesmo escondidos), pro botão.
-  var qtdNaoAchados = listaAtiva.filter(function(it){ var m = STATE.mercado[itemNome(it)]; return m && m.naoTem; }).length;
+  // Não achados só em outros mercados (mesmo escondidos), pro botão.
+  var qtdNaoAchados = listaAtiva.filter(function(it){ var m = STATE.mercado[itemNome(it)]; return m && m.naoTem && !naoAchadoAqui(m); }).length;
   var pend = [], cart = [], naotm = [];
   visiveis.forEach(function(it){
     var nm = itemNome(it);
     var m = STATE.mercado[nm] || { feito: false, naoTem: false };
-    // Com mercados na lista, o não achado fica na própria seção, com tag.
-    if(m.naoTem) (mercados.length ? pend : naotm).push(it);
+    // Marcado aqui fica embaixo; marcado em outro volta pra seção, com tag.
+    if(m.naoTem) (naoAchadoAqui(m) ? naotm : pend).push(it);
     else if(m.feito) cart.push(it);
     else pend.push(it);
   });
@@ -1825,13 +1855,14 @@ function renderMercado(){
     }).join("") + '</div>';
     if(atual && qtdNaoAchados){
       html += '<button class="nao-achados-btn'+(STATE.verNaoAchados?' ligado':'')+'" data-ver-naoachados="1">'
-        +(STATE.verNaoAchados?'Esconder':'Mostrar')+' não achados ('+qtdNaoAchados+')</button>';
+        +(STATE.verNaoAchados?'Esconder':'Mostrar')+' não achados de outros mercados ('+qtdNaoAchados+')</button>';
     }
   }
   // Sem pendente, o que foi pego continua visível pra conferir e alterar.
   var escondidos = (atual && !STATE.verNaoAchados) ? qtdNaoAchados : 0;
-  if(!emBusca && !pend.length && !naotm.length){
-    if(escondidos) html += '<div class="empty" style="padding:32px 20px 8px;">Nada pendente aqui · '+escondidos+' não achado'+(escondidos>1?'s':'')+'</div>';
+  if(!emBusca && !pend.length){
+    if(escondidos) html += '<div class="empty" style="padding:32px 20px 8px;">Nada pendente aqui · '+escondidos+' não achado'+(escondidos>1?'s':'')+' em outro mercado</div>';
+    else if(naotm.length) html += '<div class="empty" style="padding:32px 20px 8px;">Nada pendente aqui</div>';
     else if(cart.length) html += '<div class="empty" style="padding:32px 20px 8px;">Tudo no carrinho! 🎉</div>';
     else html += '<div class="empty" style="padding:40px 20px 16px;">Lista vazia 🛒</div>';
   }
@@ -1868,7 +1899,7 @@ function renderMercado(){
       var collN = !emBusca && !!STATE.colapsado["__naotm__"];
       html += '<div class="naotm-block">'
         +'<div class="bloco-label naotm-label" data-setor="__naotm__">'
-        +'<span>🚫 Não encontrado</span>'
+        +'<span>🚫 Não achados'+(atual?' aqui':'')+'</span>'
         +'<span style="display:flex;align-items:center;gap:6px;">'
         +'<span style="font-weight:400;">'+naotmF.length+'</span>'
         +'<span class="cat-chevron'+(collN?' collapsed':'')+'">▼</span>'
@@ -1888,8 +1919,8 @@ function renderMercado(){
   document.getElementById("mercado-content").innerHTML = html;
   bindMercadoEvents();
   var info = cart.length + " de " + visiveis.length + " no carrinho" + (atual ? " · " + atual : "");
-  if(naotm.length > 0) info += " · " + naotm.length + " não encontrado" + (naotm.length>1?"s":"");
-  if(mercados.length && qtdNaoAchados) info += " · " + qtdNaoAchados + " não achado" + (qtdNaoAchados>1?"s":"");
+  if(naotm.length > 0) info += " · " + naotm.length + " não achado" + (naotm.length>1?"s":"");
+  if(atual && qtdNaoAchados) info += " · " + qtdNaoAchados + " em outro mercado";
   atualizarFooterMercado(mercados.length, atual);
   document.getElementById("mercado-info").textContent = info;
 }
@@ -1908,7 +1939,7 @@ function mkResItem(it){
   var na = !!(STATE.mercado[nm] && STATE.mercado[nm].naoTem);
   if(na) html += '<span class="tag-nao-achado">não achado</span>';
   html += '</div>'
-    +'<button class="ri-naotm'+(na?' marcado':'')+'" data-naotm="'+esc(nm)+'" title="'+(na?'Desfazer':'Não achei')+'">✕</button>'
+    +'<button class="ri-naotm" data-naotm="'+esc(nm)+'" title="Não achei">✕</button>'
     +'</div>';
   if(teCortes){
     var corteSel = corteNaAba(e, cortes);
@@ -2047,6 +2078,7 @@ function toggleFeito(nome){
   } else {
     m.feito = !m.feito;
     m.naoTem = false;
+    delete m.naoEm;
     if(m.feito && atual) m.onde = atual; else delete m.onde;
   }
   salvarEstado();
@@ -2057,20 +2089,26 @@ function toggleFeito(nome){
 function toggleNaoTem(nome){
   blurBuscaAtiva();
   if(!STATE.mercado[nome]) STATE.mercado[nome] = { feito: false, naoTem: false };
-  var m = STATE.mercado[nome];
-  m.naoTem = !m.naoTem;
+  var m = STATE.mercado[nome], atual = mercadoSelecionado();
+  m.naoTem = true;
   m.feito = false;
   delete m.onde;
+  // Cada mercado guarda os seus não achados.
+  if(!m.naoEm) m.naoEm = [];
+  if(atual && m.naoEm.indexOf(atual) < 0) m.naoEm.push(atual);
   salvarEstado();
   renderMercado();
-  if(m.naoTem && mercadosDaLista().length && !STATE.verNaoAchados && mercadoSelecionado()) toast(nome + " em não achados");
   agendarSaveSeFechado();
 }
 
 function voltarDaNaoTem(nome){
   blurBuscaAtiva();
-  if(!STATE.mercado[nome]) return;
-  STATE.mercado[nome].naoTem = false;
+  var m = STATE.mercado[nome], atual = mercadoSelecionado();
+  if(!m) return;
+  // Na aba de um mercado desfaz só o ✕ dele; em "Todos" desfaz tudo.
+  m.naoEm = atual ? (m.naoEm || []).filter(function(x){ return x !== atual; }) : [];
+  m.naoTem = m.naoEm.length > 0;
+  if(m.naoTem) STATE.verNaoAchados = true; // continua visível aqui
   salvarEstado();
   renderMercado();
   agendarSaveSeFechado();
@@ -2104,7 +2142,7 @@ function finalizarMercado(){
     ]
   }).then(function(ok){
     if(!ok) return;
-    sobra.forEach(function(nm){ STATE.mercado[nm] = { feito: false, naoTem: true }; });
+    sobra.forEach(function(nm){ STATE.mercado[nm] = { feito: false, naoTem: true, naoEm: [atual] }; });
     if(STATE.mercadosFechados.indexOf(atual) < 0) STATE.mercadosFechados.push(atual);
     salvarEstado();
     renderMercado();

@@ -2,6 +2,46 @@
 
 Histórico de mudanças importantes do projeto. Padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [2.8.0] — 2026-12-17
+
+### Alterado
+- "Não achado" passa a valer por mercado: o item some do bloco dos outros mercados até ser pedido.
+- Toque e segura no mercado: mover, tirar desta lista ou mandar para Lembrados. Excluir da lista mestra só fora do modo mercado.
+
+## [2.7.0] — 2026-12-16
+
+### Adicionado
+- Lista mestra: adicionar, editar, excluir e restaurar itens pelo app.
+- Preço e mercado por corte (coluna `Preço Cortes` na aba Itens).
+- Cartão "Internet" na Home com os itens aguardando compra online.
+- Toque e segura no item para mover.
+
+### Corrigido
+- Mercado sem pendências não mostra mais "Tudo no carrinho" quando há não achados.
+
+## [2.6.0] — 2026-12-16
+
+### Adicionado
+- ✕ marca o item como "não achado" (com tag); botão mostra/esconde os não achados em cada mercado.
+- "Finalizar mercado": sobra vai para não achados, aba fica opaca e o progresso é salvo.
+- Botão de copiar na tela da lista.
+
+### Alterado
+- "Finalizar tudo" fecha a compra; "próximo mercado" só aparece em lista sem mercados.
+- Internet sempre por último; preço esperado em verde.
+
+## [2.5.0] — 2026-12-16
+
+### Adicionado
+- Modo mercado: botões com os mercados da lista; ✕ passa o item para o próximo e, no último, vai para "Não encontrado".
+- Importar lista aceita `(Mercado)` ou `(Mercado R$ 3,65/kg)` no fim da linha.
+- Preço médio no item (colunas `Preço Médio` e `Unidade Preço` da aba Itens); preço esperado no modo mercado.
+
+### Corrigido
+- Importar não separa mais como "corte" os parênteses que fazem parte do nome do item.
+
+Inclui também as melhorias que estavam na v2.4.1 local.
+
 ## [2.4.0] — 2026-08-03
 
 Onda de robustez do salvamento. O usuário reportou que a lista **não salvava** — nem em "salvar", nem em "salvar e voltar pra Home" — depois de escolher os itens sem ir ao mercado na hora.
