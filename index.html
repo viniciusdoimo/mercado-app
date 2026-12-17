@@ -26,7 +26,7 @@
 
   /* Search */
   .search-wrap{padding:0 20px 12px;display:flex;gap:8px;}
-  .search-input{flex:1;padding:11px 14px 11px 38px;font-size:16px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);outline:none;font-family:'DM Sans',sans-serif;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23A8A69F' stroke-width='2'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='m21 21-4.35-4.35'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:13px center;}
+  .search-input{flex:1;min-width:0;padding:11px 14px 11px 38px;font-size:16px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);outline:none;font-family:'DM Sans',sans-serif;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23A8A69F' stroke-width='2'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='m21 21-4.35-4.35'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:13px center;}
   .search-input::placeholder{color:var(--text3);}
   .btn-add-new{padding:11px 16px;background:var(--accent);color:var(--accent-fg);border:none;border-radius:var(--radius);font-size:15px;font-weight:600;cursor:pointer;white-space:nowrap;display:none;}
   .btn-add-new.visible{display:block;}
@@ -247,6 +247,23 @@
 .tag-nao-achado.tag-vence{background:#FDE8E8;color:#B42318;border-color:#F5B5B0;margin-right:4px;}
 .tag-nao-achado{display:inline-block;align-self:flex-start;width:max-content;font-size:10px;background:var(--orange-bg);color:var(--orange);border:1px solid var(--orange-border);border-radius:4px;padding:1px 5px;margin-top:3px;font-family:'DM Mono',monospace;}
 .ri-naotm.marcado{background:var(--orange-bg);color:var(--orange);}
+.qty-un{display:block;font-size:9px;line-height:1;color:var(--text3);font-family:'DM Mono',monospace;text-align:center;}
+.qty-box{display:inline-flex;flex-direction:column;align-items:center;}
+#qtd-overlay{z-index:295;}
+#calc-overlay{z-index:295;}
+#calc-overlay .perfil-modal{max-height:92vh;overflow:auto;padding:18px;}
+.btn-calc{flex:0 0 46px;align-self:stretch;min-height:44px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);font-size:19px;cursor:pointer;}
+.qtd-passo{display:flex;align-items:center;justify-content:center;gap:14px;margin:6px 0 18px;}
+.qtd-passo button{width:56px;height:56px;font-size:28px;border:1.5px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text);}
+.qtd-passo input{width:84px;height:56px;text-align:center;font-size:26px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text);font-family:'DM Mono',monospace;}
+.calc-opcao{border:1px solid var(--border);border-radius:var(--radius);padding:10px;margin-bottom:10px;}
+.calc-opcao.melhor{border-color:var(--green);border-width:2px;padding:9px;}
+.calc-titulo{font-size:12px;color:var(--text3);font-family:'DM Mono',monospace;margin-bottom:6px;}
+.calc-linha{display:grid;grid-template-columns:1.3fr .8fr 1fr .9fr;gap:6px;}
+.calc-linha label{font-size:10px;color:var(--text3);display:flex;flex-direction:column;gap:3px;min-width:0;}
+.calc-linha input,.calc-linha select{width:100%;min-width:0;box-sizing:border-box;padding:9px 6px;font-size:16px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);color:var(--text);font-family:'DM Sans',sans-serif;}
+.calc-res{font-size:13px;margin-top:7px;min-height:17px;font-family:'DM Mono',monospace;}
+.calc-opcao.melhor .calc-res{color:var(--green);font-weight:600;}
 </style>
 </head>
 <body>
@@ -381,6 +398,14 @@
     <input class="mestra-input" id="item-setor-novo" placeholder="Novo setor" style="display:none;margin-top:6px;">
     <label class="mestra-campo" for="item-cortes">Cortes (só carnes, separados por vírgula)</label>
     <input class="mestra-input" id="item-cortes" placeholder="Músculo, Patinho">
+    <label class="mestra-campo" for="item-unidade">Como conta a quantidade</label>
+    <select class="mestra-input" id="item-unidade" onchange="alternarPeso()">
+      <option value="">unidade</option><option value="kg">kg</option><option value="pacote">pacote</option><option value="fardo">fardo</option>
+    </select>
+    <div id="item-peso-wrap">
+      <label class="mestra-campo" for="item-peso">Peso de cada um em gramas (se o preço é por kg)</label>
+      <input class="mestra-input" id="item-peso" inputmode="decimal" placeholder="ex.: 150">
+    </div>
     <div class="mestra-checks">
       <label><input type="checkbox" id="item-semanal"> Semanal</label>
       <label><input type="checkbox" id="item-mensal"> Mensal</label>
@@ -389,6 +414,37 @@
       <button class="perfil-opt" id="item-salvar" style="border-color:var(--accent);background:var(--accent);color:var(--accent-fg);" onclick="salvarFormItem()">Salvar</button>
       <button class="perfil-opt" id="item-historico" onclick="verHistorico(_itemEmEdicao)">Ver histórico de preço</button>
       <button class="perfil-opt" onclick="fecharFormItem()">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ MUDAR QUANTIDADE ============ -->
+<div class="perfil-overlay" id="qtd-overlay">
+  <div class="perfil-modal">
+    <h2 id="qtd-titulo">Quantidade</h2>
+    <p id="qtd-un"></p>
+    <div class="qtd-passo">
+      <button type="button" onclick="passoQtd(-1)" aria-label="Menos">−</button>
+      <input id="qtd-valor" inputmode="numeric" maxlength="3">
+      <button type="button" onclick="passoQtd(1)" aria-label="Mais">+</button>
+    </div>
+    <div class="perfil-opcoes">
+      <button class="perfil-opt" style="border-color:var(--accent);background:var(--accent);color:var(--accent-fg);" onclick="salvarQtd()">Salvar</button>
+      <button class="perfil-opt" onclick="fecharQtd()">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ CALCULADORA DE COMPARAÇÃO ============ -->
+<div class="perfil-overlay" id="calc-overlay">
+  <div class="perfil-modal">
+    <h2>Qual sai mais barato?</h2>
+    <p style="margin-bottom:10px;">Preço, quantas vêm e quanto tem cada uma.</p>
+    <div id="calc-opcoes"></div>
+    <div class="perfil-opcoes">
+      <button class="perfil-opt" id="calc-mais" onclick="calcAdicionar()">+ comparar mais uma</button>
+      <button class="perfil-opt" onclick="calcLimpar()">Limpar</button>
+      <button class="perfil-opt" style="border-color:var(--accent);background:var(--accent);color:var(--accent-fg);" onclick="fecharCalc()">Fechar</button>
     </div>
   </div>
 </div>
@@ -512,6 +568,7 @@
     <div id="banner-cardapio-container"></div>
     <div class="search-wrap">
       <input type="search" class="search-input" id="busca" placeholder="Buscar ou adicionar novo item..." oninput="onBusca()" autocomplete="off">
+      <button class="btn-calc" onclick="abrirCalc()" title="Comparar preços" aria-label="Comparar preços">🧮</button>
       <button class="btn-add-new" id="btn-add-new" onclick="adicionarNovo()">+ Adicionar</button>
     </div>
   </div>
@@ -556,6 +613,7 @@
     </div>
     <div class="search-wrap">
       <input type="search" class="search-input" id="busca-mercado" placeholder="Buscar ou adicionar item..." oninput="onBuscaMercado()" autocomplete="off">
+      <button class="btn-calc" onclick="abrirCalc()" title="Comparar preços" aria-label="Comparar preços">🧮</button>
       <button class="btn-add-new" id="btn-add-mercado" onclick="adicionarNoMercado()">+ Adicionar</button>
     </div>
   </div>
@@ -587,7 +645,7 @@ var APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw7dA8uPh5Gi7AG8-
 var APPS_SCRIPT_TOKEN = "mlist-x9k2-2026";
 
 // Versão do app — mostrada no rodapé da Home
-var APP_VERSION = "2.10.0";
+var APP_VERSION = "2.11.0";
 
 // Teto de espera das chamadas ao Apps Script. O backend é ERRÁTICO: medido em
 // 05/08/2026 na mesma janela de minutos — ping em 1,1s, deletes em 7-12s, um
@@ -915,6 +973,15 @@ function precoMedio(nm, corte){
   }
   return fmtPreco(it["Preço Médio"], it["Unidade Preço"]);
 }
+// Como a quantidade do item é contada (coluna "Unidade Venda"); vazio = unidade.
+function unidadeVenda(nm){
+  var it = getItemByNome(nm), u = it ? String(it["Unidade Venda"] || "").trim().toLowerCase() : "";
+  return u === "unidade" ? "" : u;
+}
+function htmlUn(nm){
+  var u = unidadeVenda(nm);
+  return u ? '<small class="qty-un">' + esc(u === "pacote" ? "pct" : u) + '</small>' : "";
+}
 // Onde o item é comprado: um mercado só, ou um por corte com oferta.
 function mercadosDoItem(e){
   if(!e) return [];
@@ -982,7 +1049,8 @@ function estimativaItem(nm, mercado){
   var p = lerPreco(txt) || lerPreco(precoMedio(nm, corte).replace(/^R\$\s*/,""));
   if(!p || !(p.v > 0)) return null;
   var qty = e.qty || 1;
-  if(p.un === "kg"){
+  // Quantidade já em kg: preço por kg multiplica direto.
+  if(p.un === "kg" && unidadeVenda(nm) !== "kg"){
     var peso = parseFloat(String((it && it["Peso Médio g"]) || "").replace(",","."));
     return peso > 0 ? p.v * qty * peso / 1000 : null;
   }
@@ -1584,7 +1652,7 @@ function renderLista(){
             +(it.custom?'<span class="badge-novo">novo</span>':'')
             +'<div class="qty-wrap">'
             +'<button class="qty-btn" data-qty="'+esc(nm)+'" data-d="-1">−</button>'
-            +'<span class="qty-num" id="qn-'+k+'">'+e.qty+'</span>'
+            +'<span class="qty-box"><span class="qty-num" id="qn-'+k+'">'+e.qty+'</span>'+htmlUn(nm)+'</span>'
             +'<button class="qty-btn" data-qty="'+esc(nm)+'" data-d="1">+</button>'
             +'</div></div>';
         });
@@ -1709,7 +1777,8 @@ function menuItem(nome, noMercado){
   var naLista = !!(STATE.lista[nome] && STATE.lista[nome].checked);
   if(noMercado){
     // No mercado não se edita nem se mexe na lista mestra.
-    opcoes.push({ label: "Mover para…", valor: "mover", estilo: "primario" });
+    opcoes.push({ label: "Mudar quantidade", valor: "qtd", estilo: "primario" });
+    opcoes.push({ label: "Mover para…", valor: "mover" });
     opcoes.push({ label: "Tirar desta lista", valor: "tirar" });
     opcoes.push({ label: "Mandar para Lembrados", valor: "lembrar" });
     opcoes.push({ label: "Ver histórico de preço", valor: "historico" });
@@ -1721,12 +1790,118 @@ function menuItem(nome, noMercado){
   }
   opcoes.push({ label: "Cancelar", valor: "" });
   confirmar({ titulo: nome, texto: "", opcoes: opcoes }).then(function(v){
-    if(v === "mover") menuMover(nome);
+    if(v === "qtd") abrirQtd(nome);
+    else if(v === "mover") menuMover(nome);
     else if(v === "tirar"){ tirarDaLista(nome, noMercado); toast(nome + " saiu desta lista"); }
     else if(v === "lembrar") mandarParaLembrados(nome);
     else if(v === "editar") abrirFormItem(nome);
     else if(v === "historico") verHistorico(nome);
     else if(v === "excluir") excluirDaMestra(nome);
+  });
+}
+
+// Quantidade ajustada na loja: muda só a lista, nunca o cadastro do item.
+var _qtdItem = "";
+function abrirQtd(nome){
+  var e = STATE.lista[nome];
+  if(!e) return;
+  _qtdItem = nome;
+  var u = unidadeVenda(nome);
+  document.getElementById("qtd-titulo").textContent = nome;
+  document.getElementById("qtd-un").textContent = "Quantidade em " + (u || "unidade");
+  document.getElementById("qtd-valor").value = e.qty || 1;
+  document.getElementById("qtd-overlay").classList.add("open");
+}
+function lerQtd(){ return Math.min(999, Math.max(1, parseInt(document.getElementById("qtd-valor").value, 10) || 1)); }
+function passoQtd(d){ document.getElementById("qtd-valor").value = Math.min(999, Math.max(1, lerQtd() + d)); }
+function fecharQtd(){ document.getElementById("qtd-overlay").classList.remove("open"); }
+function salvarQtd(){
+  var e = STATE.lista[_qtdItem];
+  fecharQtd();
+  if(!e) return;
+  e.qty = lerQtd();
+  salvarEstado();
+  renderMercado();
+  agendarSaveSeFechado();
+}
+
+// ---- Calculadora de comparação (não toca na lista nem na planilha) ----
+var UNIDADES_CALC = { g: ["kg", 0.001], kg: ["kg", 1], ml: ["L", 0.001], L: ["L", 1], un: ["un", 1], m: ["100 m", 0.01] };
+var _calc = [];
+function calcVazia(u){ return { preco: "", qtd: "", medida: "", un: u || "g", tocou: false }; }
+function numCalc(t){
+  var s = String(t || "").replace(/[^0-9,.]/g, "");
+  if(s.indexOf(",") >= 0) s = s.replace(/\./g, "").replace(",", ".");
+  return parseFloat(s);
+}
+function abrirCalc(){
+  blurBuscaAtiva();
+  if(!_calc.length) _calc = [calcVazia(), calcVazia()];
+  desenharCalc();
+  document.getElementById("calc-overlay").classList.add("open");
+}
+function fecharCalc(){ document.getElementById("calc-overlay").classList.remove("open"); }
+function calcLimpar(){ _calc = [calcVazia(), calcVazia()]; desenharCalc(); }
+function calcAdicionar(){ if(_calc.length < 4){ _calc.push(calcVazia(_calc[0].un)); desenharCalc(); } }
+function desenharCalc(){
+  document.getElementById("calc-opcoes").innerHTML = _calc.map(function(o, i){
+    function campo(k, rotulo, dica){
+      return '<label>' + rotulo + '<input inputmode="decimal" data-i="' + i + '" data-k="' + k + '" value="' + esc(o[k]) + '" placeholder="' + dica + '" oninput="calcMudou(this)"></label>';
+    }
+    return '<div class="calc-opcao" id="calc-op-' + i + '"><div class="calc-titulo">Opção ' + (i + 1) + '</div><div class="calc-linha">'
+      + campo("preco", "Preço R$", "0,00") + campo("qtd", "Quantas", "1") + campo("medida", "Cada uma", "350")
+      + '<label>Medida<select data-i="' + i + '" data-k="un" onchange="calcMudou(this)">'
+      + Object.keys(UNIDADES_CALC).map(function(u){ return '<option' + (u === o.un ? ' selected' : '') + '>' + u + '</option>'; }).join("")
+      + '</select></label></div><div class="calc-res" id="calc-res-' + i + '"></div></div>';
+  }).join("");
+  document.getElementById("calc-mais").style.display = _calc.length < 4 ? "" : "none";
+  calcular();
+}
+function calcMudou(el){
+  var i = +el.dataset.i, k = el.dataset.k;
+  _calc[i][k] = el.value;
+  if(k === "un"){
+    _calc[i].tocou = true;
+    // As opções ainda sem unidade escolhida acompanham a primeira.
+    if(i === 0) _calc.forEach(function(o, j){
+      if(j && !o.tocou){ o.un = el.value; var sel = document.querySelector('#calc-op-' + j + ' select'); if(sel) sel.value = el.value; }
+    });
+  }
+  calcular();
+}
+// Preço por kg, L, unidade ou 100 m. Sem "cada uma", compara por peça.
+function precoPorBase(o){
+  var preco = numCalc(o.preco);
+  if(!(preco > 0)) return null;
+  var qtd = String(o.qtd).trim() ? numCalc(o.qtd) : 1;
+  if(!(qtd > 0)) return null;
+  if(!String(o.medida).trim()) return { v: preco / qtd, base: "un" };
+  var medida = numCalc(o.medida);
+  // Em g e ml, "1.000" é mil, não um.
+  if((o.un === "g" || o.un === "ml") && /^\s*\d+\.\d{3}\s*$/.test(o.medida)) medida = medida * 1000;
+  if(!(medida > 0)) return null;
+  var u = UNIDADES_CALC[o.un];
+  return { v: preco / (qtd * medida * u[1]), base: u[0] };
+}
+function calcular(){
+  var r = _calc.map(precoPorBase);
+  var validos = r.filter(Boolean);
+  var mesmaBase = validos.every(function(x){ return x.base === validos[0].base; });
+  var menor = validos.length > 1 && mesmaBase ? Math.min.apply(null, validos.map(function(x){ return x.v; })) : null;
+  r.forEach(function(x, i){
+    var txt = "", melhor = false;
+    if(x){
+      txt = "R$ " + x.v.toFixed(2).replace(".", ",") + "/" + x.base;
+      if(validos.length > 1 && !mesmaBase) txt += " · medidas diferentes, não dá pra comparar";
+      else if(menor !== null){
+        var dif = Math.round((x.v / menor - 1) * 100);
+        if(x.v - menor < 1e-9){ melhor = true; txt += " · mais barato"; }
+        else txt += " · " + (dif > 0 ? dif + "% mais caro" : "quase igual");
+        if(validos.every(function(y){ return y.v - menor < 1e-9; })){ melhor = false; txt = "R$ " + x.v.toFixed(2).replace(".", ",") + "/" + x.base + " · mesmo preço"; }
+      }
+    }
+    document.getElementById("calc-res-" + i).textContent = txt;
+    document.getElementById("calc-op-" + i).classList.toggle("melhor", melhor);
   });
 }
 
@@ -2062,7 +2237,7 @@ function mkResItem(it){
   // Mercado sem badges/destaque do cardápio (decisão do usuário)
   var html = '<div class="resultado-item'+(teCortes?' item-com-cortes':'')+'" data-nome="'+esc(nm)+'" id="ri-'+k+'">';
   html += '<div style="display:flex;align-items:center;width:100%;gap:10px;">'
-    +'<span class="ri-qty">'+pad2(e.qty)+'</span>'
+    +'<span class="ri-qty">'+pad2(e.qty)+htmlUn(nm)+'</span>'
     +'<div class="ri-nome"><span>'+esc(nm)+'</span>'+(teCortes ? "" : htmlPreco(nm, mercadoSelecionado() || e.mercado));
   if(venceHoje(e, mercadoSelecionado(), teCortes ? corteNaAba(e, cortes) : "")) html += '<span class="tag-nao-achado tag-vence">vence hoje</span>';
   var na = !!(STATE.mercado[nm] && STATE.mercado[nm].naoTem);
@@ -2089,7 +2264,7 @@ function mkResItemCart(it){
   var e = STATE.lista[nm] || { qty: 1 };
   var k = chave(nm);
   return '<div class="resultado-item no-carrinho" data-nome="'+esc(nm)+'" id="ri-'+k+'">'
-    +'<span class="ri-qty">'+pad2(e.qty)+'</span>'
+    +'<span class="ri-qty">'+pad2(e.qty)+htmlUn(nm)+'</span>'
     +'<span class="ri-nome"><span>'+esc(nm)+(e.corteEscolhido?' ('+esc(e.corteEscolhido)+')':'')+'</span></span>'
     +'</div>';
 }
@@ -2099,7 +2274,7 @@ function mkResItemNaoTem(it){
   var e = STATE.lista[nm] || { qty: 1 };
   var k = chave(nm);
   return '<div class="resultado-item naotm-item" data-nome="'+esc(nm)+'" id="ri-'+k+'">'
-    +'<span class="ri-qty">'+pad2(e.qty)+'</span>'
+    +'<span class="ri-qty">'+pad2(e.qty)+htmlUn(nm)+'</span>'
     +'<span class="ri-nome"><span>'+esc(nm)+'</span></span>'
     +'<button class="ri-volta" data-volta="'+esc(nm)+'" title="Voltar">↩</button></div>';
 }
@@ -2435,11 +2610,19 @@ function abrirFormItem(nome){
   preencherOpcoes("local", valoresUnicos(itemLocal), it ? itemLocal(it) : "");
   preencherOpcoes("setor", valoresUnicos(itemSetor, ORDEM_SETORES), it ? itemSetor(it) : "");
   document.getElementById("item-cortes").value = it ? getCortesDoItem(it).join(", ") : "";
+  var un = it ? String(it["Unidade Venda"] || "").trim().toLowerCase() : "";
+  document.getElementById("item-unidade").value = ["kg","pacote","fardo"].indexOf(un) >= 0 ? un : "";
+  document.getElementById("item-peso").value = it ? String(it["Peso Médio g"] || "") : "";
+  alternarPeso();
   var tags = it ? getTagsItem(it) : ["semanal"];
   document.getElementById("item-semanal").checked = tags.indexOf("semanal") >= 0;
   document.getElementById("item-mensal").checked = tags.indexOf("mensal") >= 0;
   document.getElementById("item-historico").style.display = nome ? "" : "none";
   document.getElementById("item-overlay").classList.add("open");
+}
+function alternarPeso(){
+  var u = document.getElementById("item-unidade").value;
+  document.getElementById("item-peso-wrap").style.display = (u === "" || u === "pacote") ? "" : "none";
 }
 function fecharFormItem(){ document.getElementById("item-overlay").classList.remove("open"); }
 
@@ -2458,8 +2641,11 @@ function salvarFormItem(){
   var item = {
     "Nome do Item": nome, "Local em Casa": local, "Setor no Mercado": setor,
     "Cortes": campo("item-cortes").split(",").map(function(x){ return x.trim(); }).filter(Boolean).join(", "),
-    "tags": tags.join(",")
+    "tags": tags.join(","),
+    "Unidade Venda": campo("item-unidade")
   };
+  // Campo escondido (kg/fardo) não apaga o peso já cadastrado.
+  if(document.getElementById("item-peso-wrap").style.display !== "none") item["Peso Médio g"] = campo("item-peso");
   var btn = document.getElementById("item-salvar");
   btn.disabled = true;
   comLoading("Salvando…", apiPost("salvarItem", { original: original, item: item })).then(function(){

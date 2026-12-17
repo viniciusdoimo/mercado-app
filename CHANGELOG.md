@@ -2,6 +2,13 @@
 
 Histórico de mudanças importantes do projeto. Padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [2.11.0] — 2026-12-17
+
+### Adicionado
+- "Mudar quantidade" no toque e segura do mercado (muda só a lista).
+- "Como conta a quantidade" no item (unidade, kg, pacote, fardo; coluna `Unidade Venda`) e peso de cada um no formulário.
+- Calculadora 🧮 para comparar preço por kg, L, unidade ou 100 m.
+
 ## [2.10.0] — 2026-12-17
 
 ### Adicionado
