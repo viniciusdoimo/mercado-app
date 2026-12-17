@@ -50,7 +50,7 @@ function doGet(e) {
   if (params.token !== TOKEN) return jsonOut({ error: "invalid_token" });
   try {
     switch (params.action) {
-      case "ping":          return jsonOut({ ok: true, version: "2.13" });
+      case "ping":          return jsonOut({ ok: true, version: "2.14" });
       case "loadItens":     return jsonOut({ itens: getItens() });
       case "historicoPreco": return jsonOut({ compras: getHistoricoPreco(params.nome, params.variacao, params.padrao) });
       case "loadAll":       return jsonOut({ inbox: getInbox(), listas: getListas(), historico: getHistorico() });
@@ -417,7 +417,7 @@ function getHistorico() {
 // LISTA MESTRA (aba Itens) — colunas achadas pelo nome do cabeçalho
 // ============================================================
 const SHEET_ITENS = "Itens";
-const CAMPOS_ITEM = ["Nome do Item", "Local em Casa", "Setor no Mercado", "Cortes", "tags", "Peso Médio g", "Unidade Venda", "Variações", "Preço Variações"];
+const CAMPOS_ITEM = ["Nome do Item", "Local em Casa", "Setor no Mercado", "Cortes", "tags", "Peso Médio g", "Unidade Venda", "Variações", "Preço Variações", "Preço Médio", "Unidade Preço", "Preço Cortes"];
 
 function comTrava(fn) {
   const trava = LockService.getScriptLock();
