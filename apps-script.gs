@@ -50,9 +50,9 @@ function doGet(e) {
   if (params.token !== TOKEN) return jsonOut({ error: "invalid_token" });
   try {
     switch (params.action) {
-      case "ping":          return jsonOut({ ok: true, version: "2.11" });
+      case "ping":          return jsonOut({ ok: true, version: "2.12" });
       case "loadItens":     return jsonOut({ itens: getItens() });
-      case "historicoPreco": return jsonOut({ compras: getHistoricoPreco(params.nome) });
+      case "historicoPreco": return jsonOut({ compras: getHistoricoPreco(params.nome, params.variacao, params.padrao) });
       case "loadAll":       return jsonOut({ inbox: getInbox(), listas: getListas(), historico: getHistorico() });
       case "loadInbox":     return jsonOut({ inbox: getInbox() });
       case "loadListas":    return jsonOut({ listas: getListas() });
@@ -417,7 +417,7 @@ function getHistorico() {
 // LISTA MESTRA (aba Itens) — colunas achadas pelo nome do cabeçalho
 // ============================================================
 const SHEET_ITENS = "Itens";
-const CAMPOS_ITEM = ["Nome do Item", "Local em Casa", "Setor no Mercado", "Cortes", "tags", "Peso Médio g", "Unidade Venda"];
+const CAMPOS_ITEM = ["Nome do Item", "Local em Casa", "Setor no Mercado", "Cortes", "tags", "Peso Médio g", "Unidade Venda", "Variações", "Preço Variações"];
 
 function comTrava(fn) {
   const trava = LockService.getScriptLock();
@@ -474,6 +474,7 @@ function salvarItem(original, item) {
   CAMPOS_ITEM.forEach(c => {
     if (c in item) aba.sh.getRange(linha, coluna(aba, c)).setValue(String(item[c]));
   });
+  if (original && item.fixarVariacao) fixarVariacaoNoHistorico(original, String(item.fixarVariacao));
   if (original && original !== nome) renomearNasReceitas(original, nome);
   SpreadsheetApp.flush();
   return { ok: true };
@@ -502,7 +503,7 @@ function excluirItem(nome, excluido) {
 // PREÇOS PAGOS — alimentada pelas notas de compra
 // ============================================================
 const SHEET_PRECOS = "Preços Pagos";
-const PRECOS_HEADERS = ["Item", "Data", "Mercado", "Preço", "Unidade"];
+const PRECOS_HEADERS = ["Item", "Data", "Mercado", "Preço", "Unidade", "Variação"];
 
 function lerPrecos() {
   const sh = SpreadsheetApp.getActive().getSheetByName(SHEET_PRECOS);
@@ -513,11 +514,28 @@ function lerPrecos() {
 // "dd/mm/aaaa" → "aaaammdd" para ordenar
 function chaveData(d) { return String(d).split("/").reverse().join(""); }
 
-// Últimas 5 compras do item, da mais recente para a mais antiga
-function getHistoricoPreco(nome) {
+// Marca com o tamanho as compras antigas que não tinham nenhum.
+function fixarVariacaoNoHistorico(nome, variacao) {
+  const sh = ensureSheet(SpreadsheetApp.getActive(), SHEET_PRECOS, PRECOS_HEADERS);
+  if (sh.getLastRow() < 2) return;
+  const alvo = nome.trim().toLowerCase();
+  if (!sh.getRange(1, 6).getValue()) sh.getRange(1, 6).setValue("Variação");
+  sh.getRange(2, 1, sh.getLastRow() - 1, 6).getValues().forEach((r, i) => {
+    if (String(r[0]).trim().toLowerCase() === alvo && !String(r[5] || "").trim()) sh.getRange(i + 2, 6).setValue(variacao);
+  });
+}
+
+// Últimas 5 compras do item, da mais recente para a mais antiga.
+// Com variação: só as dela; as sem variação contam na padrão.
+function getHistoricoPreco(nome, variacao, padrao) {
   const alvo = String(nome || "").trim().toLowerCase();
+  const v = String(variacao || "").trim().toLowerCase();
   return lerPrecos()
     .filter(r => r[0].trim().toLowerCase() === alvo)
+    .filter(r => {
+      const rv = String(r[5] || "").trim().toLowerCase();
+      return !v || rv === v || (!rv && !!padrao);
+    })
     .sort((a, b) => chaveData(b[1]).localeCompare(chaveData(a[1])))
     .slice(0, 5)
     .map(r => ({ data: r[1], mercado: r[2], preco: Number(String(r[3]).replace(/[^0-9,.]/g, "").replace(",", ".")), unidade: r[4] }));
@@ -527,16 +545,17 @@ function getHistoricoPreco(nome) {
 function registrarPrecos(compras) {
   if (!compras || !compras.length) return { ok: true, added: 0 };
   const sh = ensureSheet(SpreadsheetApp.getActive(), SHEET_PRECOS, PRECOS_HEADERS);
-  const chave = (i, d, m, p) => [String(i).trim().toLowerCase(), d, m, Number(String(p).replace(",", ".")).toFixed(2)].join("|");
+  if (!sh.getRange(1, 6).getValue()) sh.getRange(1, 6).setValue("Variação");
+  const chave = (i, d, m, p, v) => [String(i).trim().toLowerCase(), d, m, Number(String(p).replace(",", ".")).toFixed(2), String(v || "").trim().toLowerCase()].join("|");
   const vistos = {};
-  lerPrecos().forEach(r => { vistos[chave(r[0], r[1], r[2], r[3])] = true; });
+  lerPrecos().forEach(r => { vistos[chave(r[0], r[1], r[2], r[3], r[5])] = true; });
   const rows = [];
   compras.forEach(c => {
     if (!c || !c.item || !c.data || !(Number(c.preco) > 0)) return;
-    const k = chave(c.item, c.data, c.mercado || "", c.preco);
+    const k = chave(c.item, c.data, c.mercado || "", c.preco, c.variacao);
     if (vistos[k]) return;
     vistos[k] = true;
-    rows.push([c.item, "'" + c.data, c.mercado || "", Number(c.preco), c.unidade || ""]);
+    rows.push([c.item, "'" + c.data, c.mercado || "", Number(c.preco), c.unidade || "", c.variacao || ""]);
   });
   if (rows.length) sh.getRange(sh.getLastRow() + 1, 1, rows.length, PRECOS_HEADERS.length).setValues(rows);
   return { ok: true, added: rows.length };
@@ -564,7 +583,7 @@ function aplicarOfertas(id, itens, origem) {
     if (!nome || !x.mercado) { fora.push(x.nome); return; }
     const e = lista[nome];
     if (!vistos[nome]) {
-      delete e.ofertas; delete e.validades; delete e.movido; delete e.pulados; delete e.corteManual;
+      delete e.ofertas; delete e.validades; delete e.movido; delete e.pulados; delete e.corteManual; delete e.precoDe;
       e.mercado = x.mercado;
       e.precos = {};
       if (x.preco) e.precos[x.mercado] = x.preco;

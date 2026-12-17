@@ -253,6 +253,14 @@
 #calc-overlay{z-index:295;}
 #calc-overlay .perfil-modal{max-height:92vh;overflow:auto;padding:18px;}
 .btn-calc{flex:0 0 46px;align-self:stretch;min-height:44px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);font-size:19px;cursor:pointer;}
+.var-tag{font-size:11px;color:var(--text2);background:var(--surface2);border:1px solid var(--border);border-radius:4px;padding:0 5px;margin-left:6px;font-weight:400;white-space:nowrap;}
+#confirma-overlay .perfil-modal{max-height:90vh;overflow:auto;}
+.var-linha{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 62px auto auto;gap:6px;align-items:center;margin-bottom:6px;}
+.var-linha input,.var-linha select{min-width:0;width:100%;box-sizing:border-box;padding:9px 6px;font-size:16px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);color:var(--text);font-family:'DM Sans',sans-serif;}
+.var-linha select{padding-left:2px;padding-right:0;}
+.var-linha input[type=radio]{width:22px;height:22px;}
+.var-linha button{width:34px;height:36px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);color:var(--red);font-size:15px;}
+.var-dica{font-size:11px;color:var(--text3);margin:0 0 6px;}
 .qtd-passo{display:flex;align-items:center;justify-content:center;gap:14px;margin:6px 0 18px;}
 .qtd-passo button{width:56px;height:56px;font-size:28px;border:1.5px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text);}
 .qtd-passo input{width:84px;height:56px;text-align:center;font-size:26px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text);font-family:'DM Mono',monospace;}
@@ -397,7 +405,13 @@
     <select class="mestra-input" id="item-setor" onchange="alternarNovo('setor')"></select>
     <input class="mestra-input" id="item-setor-novo" placeholder="Novo setor" style="display:none;margin-top:6px;">
     <label class="mestra-campo" for="item-cortes">Cortes (só carnes, separados por vírgula)</label>
-    <input class="mestra-input" id="item-cortes" placeholder="Músculo, Patinho">
+    <input class="mestra-input" id="item-cortes" placeholder="Músculo, Patinho" oninput="alternarVars()">
+    <div id="item-var-wrap">
+      <label class="mestra-campo">Tamanhos / formatos</label>
+      <p class="var-dica">Nome, preço, por un ou kg, e a bolinha marca o padrão.</p>
+      <div id="item-vars"></div>
+      <button type="button" class="perfil-opt" style="width:100%;" onclick="varAdicionar()">+ adicionar tamanho ou formato</button>
+    </div>
     <label class="mestra-campo" for="item-unidade">Como conta a quantidade</label>
     <select class="mestra-input" id="item-unidade" onchange="alternarPeso()">
       <option value="">unidade</option><option value="kg">kg</option><option value="pacote">pacote</option><option value="fardo">fardo</option>
@@ -645,7 +659,7 @@ var APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw7dA8uPh5Gi7AG8-
 var APPS_SCRIPT_TOKEN = "mlist-x9k2-2026";
 
 // Versão do app — mostrada no rodapé da Home
-var APP_VERSION = "2.11.0";
+var APP_VERSION = "2.12.0";
 
 // Teto de espera das chamadas ao Apps Script. O backend é ERRÁTICO: medido em
 // 05/08/2026 na mesma janela de minutos — ping em 1,1s, deletes em 7-12s, um
@@ -958,10 +972,115 @@ function fmtPreco(v, un){
   if(!(n > 0)) return "";
   return "R$ " + n.toFixed(2).replace(".",",") + (un ? "/" + un : "");
 }
+// ---- Tamanhos / formatos ----
+// Coluna "Variações": "500 ml;1 L" (a primeira é a padrão). "-" = nenhuma.
+// Sem a coluna, o tamanho vem da "Unidade Preço" ou do fim do nome.
+var RE_TAM = /^(\d+(?:[.,]\d+)?)\s*(ml|l|g|kg|un|rolos?)$/i;
+var RE_TAM_NOME = /\s*\(?\s*(\d+(?:[.,]\d+)?)\s*(ml|l|g|kg|un|rolos?)\s*\)?\s*$/i;
+function fmtTam(t){
+  var m = String(t || "").trim().match(RE_TAM);
+  if(!m) return "";
+  var u = m[2].toLowerCase();
+  return m[1].replace(".", ",") + " " + (u === "l" ? "L" : u);
+}
+function variacoesDoItem(it){
+  if(!it || getCortesDoItem(it).length) return [];
+  var txt = String(it["Variações"] || "").trim();
+  if(txt === "-") return [];
+  if(txt) return txt.split(";").map(function(x){ return x.trim(); }).filter(Boolean);
+  var t = fmtTam(it["Unidade Preço"]);
+  if(!t){ var m = itemNome(it).match(RE_TAM_NOME); if(m) t = fmtTam(m[1] + m[2]); }
+  return t ? [t] : [];
+}
+// Escolha desta lista: a marcada à mão, senão a padrão.
+function variacaoAtual(nm, e){
+  var it = getItemByNome(nm);
+  if(it && getCortesDoItem(it).length) return "";
+  if(e && e.corteEscolhido) return e.corteEscolhido;
+  return variacoesDoItem(it)[0] || "";
+}
+// Tem etiqueta de tamanho/formato (cadastrado ou avulso).
+function temVariacao(nm, e){
+  var it = getItemByNome(nm);
+  if(it && getCortesDoItem(it).length) return false;
+  return !!variacaoAtual(nm, e);
+}
+// Nome sem o tamanho do fim, só quando não vira igual a outro item.
+function nomeExibido(nm){
+  var limpo = nm.replace(RE_TAM_NOME, "").trim();
+  if(!limpo || limpo === nm) return nm;
+  var repetido = todosItens().some(function(x){
+    var n = itemNome(x);
+    return n !== nm && n.replace(RE_TAM_NOME, "").trim().toLowerCase() === limpo.toLowerCase();
+  });
+  return repetido ? nm : limpo;
+}
+function htmlNome(nm, e){
+  if(!temVariacao(nm, e)) return '<span>' + esc(nm) + '</span>';
+  var nome = variacoesDoItem(getItemByNome(nm)).length ? nomeExibido(nm) : nm;
+  return '<span>' + esc(nome) + '<span class="var-tag">' + esc(variacaoAtual(nm, e)) + '</span></span>';
+}
+function precosVariacao(it){
+  var mapa = {};
+  String(it["Preço Variações"] || "").split(";").forEach(function(par){
+    var p = par.split("=");
+    if(p.length !== 2) return;
+    var v = p[1].trim().split("/");
+    mapa[p[0].trim().toLowerCase()] = { v: v[0], un: v[1] || "" };
+  });
+  return mapa;
+}
+function precoVariacao(it, v){
+  var achou = precosVariacao(it)[String(v).toLowerCase()];
+  if(achou) return fmtPreco(achou.v, achou.un);
+  // Só a padrão herda a média do item.
+  if(v !== variacoesDoItem(it)[0]) return "";
+  return fmtPreco(it["Preço Médio"], String(it["Unidade Preço"]).toLowerCase() === "kg" ? "kg" : "");
+}
+// O preço do encarte vale só pro tamanho em que ele veio.
+function ofertaVale(nm, e){
+  return !e || e.precoDe === undefined || variacaoAtual(nm, e) === e.precoDe;
+}
+function escolherVariacao(nome, v, noMercado){
+  var e = STATE.lista[nome];
+  if(!e) return;
+  if((e.precos || e.validades) && e.precoDe === undefined) e.precoDe = variacaoAtual(nome, e);
+  var padrao = variacoesDoItem(getItemByNome(nome))[0] || "";
+  if(v && v !== padrao) e.corteEscolhido = v; else delete e.corteEscolhido;
+  salvarEstado();
+  if(noMercado){ renderMercado(); agendarSaveSeFechado(); }
+  else renderLista();
+}
+function menuVariacao(nome, noMercado){
+  var e = STATE.lista[nome];
+  if(!e) return;
+  var atual = variacaoAtual(nome, e), lista = variacoesDoItem(getItemByNome(nome));
+  if(atual && lista.indexOf(atual) < 0) lista = lista.concat(atual);
+  var opcoes = lista.map(function(v, i){
+    return { label: v + (i === 0 && variacoesDoItem(getItemByNome(nome)).length ? " · padrão" : ""), valor: "v:" + v, estilo: v === atual ? "primario" : "" };
+  });
+  opcoes.push({ label: "Outro, só nesta compra…", valor: "outro" });
+  opcoes.push({ label: "Cancelar", valor: "" });
+  confirmar({ titulo: nome, texto: "Qual tamanho ou formato nesta compra?", opcoes: opcoes }).then(function(r){
+    if(r === "outro"){
+      pedir({ titulo: nome, texto: "Vale só nesta compra. Ex.: peça, 1 kg", placeholder: "tamanho ou formato", valorPadrao: "" }).then(function(p){
+        var v = p ? String(p.texto || "").replace(/[;=()]/g, " ").trim() : "";
+        if(v) escolherVariacao(nome, v, noMercado);
+      });
+    } else if(r && r.indexOf("v:") === 0) escolherVariacao(nome, r.slice(2), noMercado);
+  });
+}
+
 // Coluna "Preço Cortes": "Músculo=36.99;Patinho=42.95". Sem o corte, vale a média do item.
 function precoMedio(nm, corte){
   var it = getItemByNome(nm);
   if(!it) return "";
+  if(!getCortesDoItem(it).length){
+    var vs = variacoesDoItem(it);
+    if(vs.length) return precoVariacao(it, corte || vs[0]);
+    // Formato avulso, sem preço conhecido.
+    if(corte) return "";
+  }
   if(corte){
     var achou = "";
     String(it["Preço Cortes"] || "").split(";").forEach(function(par){
@@ -971,7 +1090,8 @@ function precoMedio(nm, corte){
     if(achou) return fmtPreco(achou, it["Unidade Preço"] || "kg");
     if(it["Preço Cortes"]) return "";
   }
-  return fmtPreco(it["Preço Médio"], it["Unidade Preço"]);
+  // Unidade que é um tamanho ("250ml") não entra no preço.
+  return fmtPreco(it["Preço Médio"], fmtTam(it["Unidade Preço"]) ? "" : it["Unidade Preço"]);
 }
 // Como a quantidade do item é contada (coluna "Unidade Venda"); vazio = unidade.
 function unidadeVenda(nm){
@@ -1017,13 +1137,13 @@ function htmlPreco(nm, mercado){
   var e = STATE.lista[nm], partes = [], m = precoMedio(nm, e && e.corteEscolhido);
   if(m) partes.push("média " + m);
   // Esperado: preço do encarte, só no mercado que tem a oferta.
-  var p = mercado && e && e.precos && e.precos[mercado];
+  var p = mercado && e && e.precos && ofertaVale(nm, e) && e.precos[mercado];
   if(p) partes.push('<b class="preco-esp">esperado ' + esc(p) + '</b>');
   return partes.length ? '<span class="item-preco">' + partes.join(" · ") + '</span>' : "";
 }
 // Oferta que acaba hoje, só na aba do mercado dela.
-function venceHoje(e, mercado, corte){
-  if(!e || !mercado) return false;
+function venceHoje(e, mercado, corte, nm){
+  if(!e || !mercado || (nm && !ofertaVale(nm, e))) return false;
   var o = corte && e.ofertas && e.ofertas[corte];
   var v = o ? (o.mercado === mercado ? o.validade : "") : (e.validades && e.validades[mercado]);
   if(!v) return false;
@@ -1044,8 +1164,9 @@ function estimativaItem(nm, mercado){
   var corte = e.corteEscolhido || "", it = getItemByNome(nm);
   if(!corte && it && getCortesDoItem(it).length > 1) corte = getCortesDoItem(it)[0];
   var onde = mercado || mercadosDoItem(e)[0] || "";
-  var o = e.ofertas && e.ofertas[corte];
-  var txt = o && o.mercado === onde ? o.preco : (!e.ofertas && e.precos && e.precos[onde]) || "";
+  var ehVar = !(it && getCortesDoItem(it).length);
+  var o = e.ofertas && e.ofertas[ehVar ? variacaoAtual(nm, e) : corte];
+  var txt = o && o.mercado === onde ? o.preco : (!e.ofertas && e.precos && ofertaVale(nm, e) && e.precos[onde]) || "";
   var p = lerPreco(txt) || lerPreco(precoMedio(nm, corte).replace(/^R\$\s*/,""));
   if(!p || !(p.v > 0)) return null;
   var qty = e.qty || 1;
@@ -1630,7 +1751,7 @@ function renderLista(){
           var itemCls = (hasPratos||hasInbox) ? ' from-prato' : (hasImport ? ' from-import' : '');
           html += '<div class="item'+itemCls+'" data-nome="'+esc(nm)+'">'
             +'<div class="item-name">'
-            +'<span>'+esc(nm)+'</span>'+htmlPreco(nm);
+            +htmlNome(nm, e)+htmlPreco(nm);
           if(hasPratos || hasInbox || hasImport){
             html += '<span class="item-pratos">';
             if(hasInbox){
@@ -1684,7 +1805,7 @@ function renderLista(){
           // Lista Livre: items "fora" são do catálogo (cinza claro), não vermelho
           var classeFora = ehLivre ? "catalogo" : "desmarcado";
           html += '<div class="item '+classeFora+'" data-nome="'+esc(nm)+'">'
-            +'<div class="item-name"><span>'+esc(nm)+'</span>'+htmlPreco(nm);
+            +'<div class="item-name">'+htmlNome(nm, e)+htmlPreco(nm);
           if(hasPratos || hasInbox || hasImport){
             html += '<span class="item-pratos">';
             if(hasInbox){
@@ -1717,7 +1838,7 @@ function renderLista(){
       catalogo.forEach(function(it){
         var nm = itemNome(it);
         html += '<div class="item catalogo" data-nome="'+esc(nm)+'">'
-          +'<div class="item-name"><span>'+esc(nm)+'</span>'+htmlPreco(nm)
+          +'<div class="item-name">'+htmlNome(nm)+htmlPreco(nm)
           +'<span class="item-pratos" style="color:var(--text3);">'+esc(itemSetor(it))+'</span>'
           +'</div>'
           +(it.custom?'<span class="badge-novo">novo</span>':'')
@@ -1788,9 +1909,12 @@ function menuItem(nome, noMercado){
     opcoes.push({ label: "Editar item", valor: "editar" });
     opcoes.push({ label: "Excluir da lista mestra", valor: "excluir", estilo: "perigo" });
   }
+  var itM = getItemByNome(nome);
+  if(naLista && !(itM && getCortesDoItem(itM).length)) opcoes.splice(noMercado ? 1 : 0, 0, { label: "Mudar tamanho ou formato", valor: "variacao" });
   opcoes.push({ label: "Cancelar", valor: "" });
   confirmar({ titulo: nome, texto: "", opcoes: opcoes }).then(function(v){
     if(v === "qtd") abrirQtd(nome);
+    else if(v === "variacao") menuVariacao(nome, noMercado);
     else if(v === "mover") menuMover(nome);
     else if(v === "tirar"){ tirarDaLista(nome, noMercado); toast(nome + " saiu desta lista"); }
     else if(v === "lembrar") mandarParaLembrados(nome);
@@ -1906,12 +2030,26 @@ function calcular(){
 }
 
 // Últimas 5 compras do item, buscadas só quando pedidas.
+// Linha curta: "16/12 · Savegnago · R$ 12,90/kg".
+function dataCurta(d){
+  var p = String(d).split("/");
+  if(p.length !== 3) return String(d);
+  return p[0] + "/" + p[1] + (p[2] === String(new Date().getFullYear()) ? "" : "/" + p[2].slice(-2));
+}
+function mercadoCurto(m){ return String(m || "").replace(/\s*\(.*$/, "").replace(/^supermercados?\s+/i, "").trim(); }
 function verHistorico(nome){
-  comLoading("Buscando…", apiGet("historicoPreco", { nome: nome })).then(function(r){
+  var params = { nome: nome }, it = getItemByNome(nome), vs = variacoesDoItem(it), titulo = nome;
+  if(vs.length){
+    var v = variacaoAtual(nome, STATE.lista[nome]);
+    params.variacao = v;
+    params.padrao = v === vs[0] ? "1" : "";
+    titulo = nomeExibido(nome) + " " + v;
+  }
+  comLoading("Buscando…", apiGet("historicoPreco", params)).then(function(r){
     var linhas = ((r && r.compras) || []).map(function(c){
-      return c.data + " · " + c.mercado + " · " + reais(Number(c.preco)) + (c.unidade ? "/" + c.unidade : "");
+      return dataCurta(c.data) + " · " + mercadoCurto(c.mercado) + " · " + reais(Number(c.preco)) + (c.unidade && c.unidade !== "un" ? "/" + c.unidade : "");
     });
-    avisar("Preço: " + nome, linhas.length ? linhas.join("\n") : "Ainda não há compras registradas deste item.");
+    avisar(titulo, linhas.length ? linhas.join("\n") : "Ainda não há compras registradas.");
   }).catch(function(err){ avisar("Não deu pra buscar", msgErro(err, "buscar o histórico")); });
 }
 
@@ -2238,8 +2376,8 @@ function mkResItem(it){
   var html = '<div class="resultado-item'+(teCortes?' item-com-cortes':'')+'" data-nome="'+esc(nm)+'" id="ri-'+k+'">';
   html += '<div style="display:flex;align-items:center;width:100%;gap:10px;">'
     +'<span class="ri-qty">'+pad2(e.qty)+htmlUn(nm)+'</span>'
-    +'<div class="ri-nome"><span>'+esc(nm)+'</span>'+(teCortes ? "" : htmlPreco(nm, mercadoSelecionado() || e.mercado));
-  if(venceHoje(e, mercadoSelecionado(), teCortes ? corteNaAba(e, cortes) : "")) html += '<span class="tag-nao-achado tag-vence">vence hoje</span>';
+    +'<div class="ri-nome">'+htmlNome(nm, e)+(teCortes ? "" : htmlPreco(nm, mercadoSelecionado() || e.mercado));
+  if(venceHoje(e, mercadoSelecionado(), teCortes ? corteNaAba(e, cortes) : variacaoAtual(nm, e), nm)) html += '<span class="tag-nao-achado tag-vence">vence hoje</span>';
   var na = !!(STATE.mercado[nm] && STATE.mercado[nm].naoTem);
   if(na) html += '<span class="tag-nao-achado">não achado</span>';
   html += '</div>'
@@ -2265,7 +2403,7 @@ function mkResItemCart(it){
   var k = chave(nm);
   return '<div class="resultado-item no-carrinho" data-nome="'+esc(nm)+'" id="ri-'+k+'">'
     +'<span class="ri-qty">'+pad2(e.qty)+htmlUn(nm)+'</span>'
-    +'<span class="ri-nome"><span>'+esc(nm)+(e.corteEscolhido?' ('+esc(e.corteEscolhido)+')':'')+'</span></span>'
+    +'<span class="ri-nome">'+(temVariacao(nm, e) ? htmlNome(nm, e) : '<span>'+esc(nm)+(e.corteEscolhido?' ('+esc(e.corteEscolhido)+')':'')+'</span>')+'</span>'
     +'</div>';
 }
 
@@ -2275,7 +2413,7 @@ function mkResItemNaoTem(it){
   var k = chave(nm);
   return '<div class="resultado-item naotm-item" data-nome="'+esc(nm)+'" id="ri-'+k+'">'
     +'<span class="ri-qty">'+pad2(e.qty)+htmlUn(nm)+'</span>'
-    +'<span class="ri-nome"><span>'+esc(nm)+'</span></span>'
+    +'<span class="ri-nome">'+htmlNome(nm, e)+'</span>'
     +'<button class="ri-volta" data-volta="'+esc(nm)+'" title="Voltar">↩</button></div>';
 }
 
@@ -2284,7 +2422,7 @@ function mkResItemCatalogo(it){
   var k = chave(nm);
   return '<div class="resultado-item catalogo-item" id="ri-cat-'+k+'">'
     +'<span class="ri-setor-badge">'+esc(itemSetor(it))+'</span>'
-    +'<span class="ri-nome"><span>'+esc(nm)+'</span>'+htmlPreco(nm)+'</span>'
+    +'<span class="ri-nome">'+htmlNome(nm)+htmlPreco(nm)+'</span>'
     +'<button class="ri-add" data-addcat="'+esc(nm)+'" title="Adicionar à lista">+</button>'
     +'</div>';
 }
@@ -2614,11 +2752,62 @@ function abrirFormItem(nome){
   document.getElementById("item-unidade").value = ["kg","pacote","fardo"].indexOf(un) >= 0 ? un : "";
   document.getElementById("item-peso").value = it ? String(it["Peso Médio g"] || "") : "";
   alternarPeso();
+  preencherVars(it);
   var tags = it ? getTagsItem(it) : ["semanal"];
   document.getElementById("item-semanal").checked = tags.indexOf("semanal") >= 0;
   document.getElementById("item-mensal").checked = tags.indexOf("mensal") >= 0;
   document.getElementById("item-historico").style.display = nome ? "" : "none";
   document.getElementById("item-overlay").classList.add("open");
+}
+var _varsTinha = false;
+function varLinha(nome, preco, un, padrao){
+  var d = document.createElement("div");
+  d.className = "var-linha";
+  d.innerHTML = '<input class="var-nome" placeholder="500 ml, peça…" maxlength="30">'
+    + '<input class="var-preco" inputmode="decimal" placeholder="preço">'
+    + '<select class="var-un"><option value="">un</option><option value="kg">kg</option></select>'
+    + '<input type="radio" name="var-padrao" title="Padrão">'
+    + '<button type="button" title="Excluir">✕</button>';
+  d.querySelector(".var-nome").value = nome || "";
+  d.querySelector(".var-preco").value = preco || "";
+  d.querySelector(".var-un").value = un === "kg" ? "kg" : "";
+  d.querySelector("[type=radio]").checked = !!padrao;
+  d.querySelector("button").onclick = function(){
+    var era = d.querySelector("[type=radio]").checked;
+    d.remove();
+    var r = document.querySelector("#item-vars [type=radio]");
+    if(era && r) r.checked = true;
+  };
+  document.getElementById("item-vars").appendChild(d);
+}
+function varAdicionar(){ varLinha("", "", "", !document.querySelector("#item-vars .var-linha")); }
+function preencherVars(it){
+  document.getElementById("item-vars").innerHTML = "";
+  var vs = variacoesDoItem(it);
+  _varsTinha = vs.length > 0 || !!(it && it["Variações"]);
+  var precos = it ? precosVariacao(it) : {};
+  vs.forEach(function(v, i){
+    var p = precos[v.toLowerCase()];
+    if(!p && i === 0) p = { v: String(it["Preço Médio"] || ""), un: String(it["Unidade Preço"]).toLowerCase() === "kg" ? "kg" : "" };
+    varLinha(v, p ? String(p.v).replace(".", ",") : "", p ? p.un : "", i === 0);
+  });
+  alternarVars();
+}
+// Carne usa cortes; o resto usa tamanhos/formatos.
+function alternarVars(){
+  document.getElementById("item-var-wrap").style.display = document.getElementById("item-cortes").value.trim() ? "none" : "";
+}
+function lerVars(){
+  var lista = [];
+  document.querySelectorAll("#item-vars .var-linha").forEach(function(d){
+    var nome = d.querySelector(".var-nome").value.replace(/[;=()]/g, " ").trim();
+    if(!nome) return;
+    if(lista.some(function(x){ return x.nome.toLowerCase() === nome.toLowerCase(); })) return;
+    var preco = d.querySelector(".var-preco").value.replace(/[^0-9,.]/g, "").replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", ".");
+    lista.push({ nome: nome, preco: preco, un: d.querySelector(".var-un").value, padrao: d.querySelector("[type=radio]").checked });
+  });
+  lista.sort(function(a, b){ return (b.padrao ? 1 : 0) - (a.padrao ? 1 : 0); });
+  return lista;
 }
 function alternarPeso(){
   var u = document.getElementById("item-unidade").value;
@@ -2644,6 +2833,15 @@ function salvarFormItem(){
     "tags": tags.join(","),
     "Unidade Venda": campo("item-unidade")
   };
+  if(document.getElementById("item-var-wrap").style.display !== "none"){
+    var vars = lerVars();
+    item["Variações"] = vars.length ? vars.map(function(x){ return x.nome; }).join(";") : (_varsTinha ? "-" : "");
+    item["Preço Variações"] = vars.filter(function(x){ return parseFloat(x.preco) > 0; })
+      .map(function(x){ return x.nome + "=" + x.preco + (x.un ? "/" + x.un : ""); }).join(";");
+    // Trocou a padrão: o histórico antigo fica com o tamanho anterior.
+    var antes = original ? variacoesDoItem(getItemByNome(original))[0] : "";
+    if(antes && vars.length && vars[0].nome !== antes) item.fixarVariacao = antes;
+  }
   // Campo escondido (kg/fardo) não apaga o peso já cadastrado.
   if(document.getElementById("item-peso-wrap").style.display !== "none") item["Peso Médio g"] = campo("item-peso");
   var btn = document.getElementById("item-salvar");
@@ -2864,7 +3062,7 @@ function _parseTextoParaLista(txt){
       if(!STATE.lista[nm]) STATE.lista[nm] = { qty: qty, checked: true, fromPratos: [] };
       else { STATE.lista[nm].checked = true; STATE.lista[nm].qty = qty; }
       var e = STATE.lista[nm], repetido = vistos[nm];
-      if(!repetido){ delete e.ofertas; delete e.corteManual; delete e.movido; vistos[nm] = true; }
+      if(!repetido){ delete e.ofertas; delete e.corteManual; delete e.movido; delete e.precoDe; if(!getCortesDoItem(it).length) delete e.corteEscolhido; vistos[nm] = true; }
       // Uma linha por corte com oferta: cada corte guarda o seu mercado e preço.
       var nomeCorte = corte && getCortesDoItem(it).filter(function(c){ return c.toLowerCase() === corte.toLowerCase(); })[0];
       if(nomeCorte) corte = nomeCorte;
