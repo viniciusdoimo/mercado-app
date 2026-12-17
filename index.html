@@ -659,7 +659,7 @@ var APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw7dA8uPh5Gi7AG8-
 var APPS_SCRIPT_TOKEN = "mlist-x9k2-2026";
 
 // Versão do app — mostrada no rodapé da Home
-var APP_VERSION = "2.12.0";
+var APP_VERSION = "2.12.1";
 
 // Teto de espera das chamadas ao Apps Script. O backend é ERRÁTICO: medido em
 // 05/08/2026 na mesma janela de minutos — ping em 1,1s, deletes em 7-12s, um
@@ -1899,12 +1899,15 @@ function menuItem(nome, noMercado){
   if(noMercado){
     // No mercado não se edita nem se mexe na lista mestra.
     opcoes.push({ label: "Mudar quantidade", valor: "qtd", estilo: "primario" });
-    opcoes.push({ label: "Mover para…", valor: "mover" });
-    opcoes.push({ label: "Tirar desta lista", valor: "tirar" });
-    opcoes.push({ label: "Mandar para Lembrados", valor: "lembrar" });
+    // Item já no carrinho: não se move, tira nem lembra.
+    var m = STATE.mercado[nome];
+    if(!(m && m.feito && !m.naoTem)){
+      opcoes.push({ label: "Mover para…", valor: "mover" });
+      opcoes.push({ label: "Tirar desta lista", valor: "tirar" });
+      opcoes.push({ label: "Mandar para Lembrados", valor: "lembrar" });
+    }
     opcoes.push({ label: "Ver histórico de preço", valor: "historico" });
   } else {
-    if(naLista) opcoes.push({ label: "Tirar desta lista", valor: "tirar" });
     opcoes.push({ label: "Ver histórico de preço", valor: "historico" });
     opcoes.push({ label: "Editar item", valor: "editar" });
     opcoes.push({ label: "Excluir da lista mestra", valor: "excluir", estilo: "perigo" });
