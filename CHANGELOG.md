@@ -2,6 +2,13 @@
 
 Histórico de mudanças importantes do projeto. Padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [2.9.0] — 2026-12-17
+
+### Adicionado
+- Tag "vence hoje" quando a oferta do mercado acaba no dia (importação aceita "até dd/mm").
+- Total previsto e total pego, por mercado e no geral (itens por kg usam a coluna `Peso Médio g`).
+- "Ver histórico de preço": últimas 5 compras (aba `Preços Pagos`).
+
 ## [2.8.0] — 2026-12-17
 
 ### Alterado

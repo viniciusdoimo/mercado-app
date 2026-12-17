@@ -242,6 +242,8 @@
 .preco-esp{color:var(--green);font-weight:600;}
 .nao-achados-btn{margin:4px 0 2px;padding:6px 12px;border:1px dashed var(--orange-border);border-radius:999px;background:transparent;color:var(--orange);font:inherit;font-size:12px;}
 .nao-achados-btn.ligado{background:var(--orange-bg);border-style:solid;}
+#mercado-info{white-space:pre-line;}
+.tag-vence{background:#FDE8E8;color:#B42318;border-color:#F5B5B0;margin-right:4px;}
 .tag-nao-achado{display:inline-block;align-self:flex-start;width:max-content;font-size:10px;background:var(--orange-bg);color:var(--orange);border:1px solid var(--orange-border);border-radius:4px;padding:1px 5px;margin-top:3px;font-family:'DM Mono',monospace;}
 .ri-naotm.marcado{background:var(--orange-bg);color:var(--orange);}
 </style>
@@ -384,6 +386,7 @@
     </div>
     <div class="perfil-opcoes">
       <button class="perfil-opt" id="item-salvar" style="border-color:var(--accent);background:var(--accent);color:var(--accent-fg);" onclick="salvarFormItem()">Salvar</button>
+      <button class="perfil-opt" id="item-historico" onclick="verHistorico(_itemEmEdicao)">Ver histórico de preço</button>
       <button class="perfil-opt" onclick="fecharFormItem()">Cancelar</button>
     </div>
   </div>
@@ -572,7 +575,7 @@ var APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw7dA8uPh5Gi7AG8-
 var APPS_SCRIPT_TOKEN = "mlist-x9k2-2026";
 
 // Versão do app — mostrada no rodapé da Home
-var APP_VERSION = "2.8.0";
+var APP_VERSION = "2.9.0";
 
 // Teto de espera das chamadas ao Apps Script. O backend é ERRÁTICO: medido em
 // 05/08/2026 na mesma janela de minutos — ping em 1,1s, deletes em 7-12s, um
@@ -895,6 +898,62 @@ function htmlPreco(nm, mercado){
   if(p) partes.push('<b class="preco-esp">esperado ' + esc(p) + '</b>');
   return partes.length ? '<span class="item-preco">' + partes.join(" · ") + '</span>' : "";
 }
+// Oferta que acaba hoje, só na aba do mercado dela.
+function venceHoje(e, mercado, corte){
+  if(!e || !mercado) return false;
+  var o = corte && e.ofertas && e.ofertas[corte];
+  var v = o ? (o.mercado === mercado ? o.validade : "") : (e.validades && e.validades[mercado]);
+  if(!v) return false;
+  var p = v.split("/"), h = new Date();
+  return parseInt(p[0],10) === h.getDate() && parseInt(p[1],10) === h.getMonth()+1;
+}
+
+// ---- Total esperado ----
+function lerPreco(txt){
+  var m = String(txt||"").match(/(\d+(?:[.,]\d+)?)(?:\s*\/\s*([^\s]+))?/);
+  return m ? { v: parseFloat(m[1].replace(",",".")), un: (m[2]||"").toLowerCase() } : null;
+}
+// Gasto esperado do item: preço do encarte do mercado, senão a média.
+// Preço por kg usa o "Peso Médio g" do item (gramas por unidade da lista).
+function estimativaItem(nm, mercado){
+  var e = STATE.lista[nm];
+  if(!e) return null;
+  var corte = e.corteEscolhido || "", it = getItemByNome(nm);
+  if(!corte && it && getCortesDoItem(it).length > 1) corte = getCortesDoItem(it)[0];
+  var onde = mercado || mercadosDoItem(e)[0] || "";
+  var o = e.ofertas && e.ofertas[corte];
+  var txt = o && o.mercado === onde ? o.preco : (!e.ofertas && e.precos && e.precos[onde]) || "";
+  var p = lerPreco(txt) || lerPreco(precoMedio(nm, corte).replace(/^R\$\s*/,""));
+  if(!p || !(p.v > 0)) return null;
+  var qty = e.qty || 1;
+  if(p.un === "kg"){
+    var peso = parseFloat(String((it && it["Peso Médio g"]) || "").replace(",","."));
+    return peso > 0 ? p.v * qty * peso / 1000 : null;
+  }
+  return p.v * qty;
+}
+function totaisCompra(atual){
+  var t = { previsto: 0, pego: 0, semPreco: 0 };
+  todosItens().forEach(function(it){
+    var nm = itemNome(it), e = STATE.lista[nm], m = STATE.mercado[nm] || {};
+    if(!e || !e.checked) return;
+    var alvos = mercadosDoItem(e);
+    var aqui = !atual || !alvos.length || alvos.indexOf(atual) >= 0;
+    var pegoAqui = m.feito && (!atual || m.onde === atual);
+    if(m.feito && atual && m.onde && m.onde !== atual) aqui = false;
+    if(!aqui && !pegoAqui) return;
+    var v = estimativaItem(nm, atual || m.onde || "");
+    if(v === null){ t.semPreco++; return; }
+    t.previsto += v;
+    if(pegoAqui) t.pego += v;
+  });
+  return t;
+}
+function reais(v){ return "R$ " + v.toFixed(2).replace(".",","); }
+function linhaTotais(t){
+  return "Previsto " + reais(t.previsto) + " · pego " + reais(t.pego) + (t.semPreco ? " · " + t.semPreco + " sem preço" : "");
+}
+
 // Mercados da lista da semana (vêm nos itens marcados; sem isso, app como antes).
 function mercadosDaLista(){
   var v = [];
@@ -1597,8 +1656,10 @@ function menuItem(nome, noMercado){
     opcoes.push({ label: "Mover para…", valor: "mover", estilo: "primario" });
     opcoes.push({ label: "Tirar desta lista", valor: "tirar" });
     opcoes.push({ label: "Mandar para Lembrados", valor: "lembrar" });
+    opcoes.push({ label: "Ver histórico de preço", valor: "historico" });
   } else {
     if(naLista) opcoes.push({ label: "Tirar desta lista", valor: "tirar" });
+    opcoes.push({ label: "Ver histórico de preço", valor: "historico" });
     opcoes.push({ label: "Editar item", valor: "editar" });
     opcoes.push({ label: "Excluir da lista mestra", valor: "excluir", estilo: "perigo" });
   }
@@ -1608,8 +1669,19 @@ function menuItem(nome, noMercado){
     else if(v === "tirar"){ tirarDaLista(nome, noMercado); toast(nome + " saiu desta lista"); }
     else if(v === "lembrar") mandarParaLembrados(nome);
     else if(v === "editar") abrirFormItem(nome);
+    else if(v === "historico") verHistorico(nome);
     else if(v === "excluir") excluirDaMestra(nome);
   });
+}
+
+// Últimas 5 compras do item, buscadas só quando pedidas.
+function verHistorico(nome){
+  comLoading("Buscando…", apiGet("historicoPreco", { nome: nome })).then(function(r){
+    var linhas = ((r && r.compras) || []).map(function(c){
+      return c.data + " · " + c.mercado + " · " + reais(Number(c.preco)) + (c.unidade ? "/" + c.unidade : "");
+    });
+    avisar("Preço: " + nome, linhas.length ? linhas.join("\n") : "Ainda não há compras registradas deste item.");
+  }).catch(function(err){ avisar("Não deu pra buscar", msgErro(err, "buscar o histórico")); });
 }
 
 function tirarDaLista(nome, noMercado){
@@ -1922,7 +1994,7 @@ function renderMercado(){
   if(naotm.length > 0) info += " · " + naotm.length + " não achado" + (naotm.length>1?"s":"");
   if(atual && qtdNaoAchados) info += " · " + qtdNaoAchados + " em outro mercado";
   atualizarFooterMercado(mercados.length, atual);
-  document.getElementById("mercado-info").textContent = info;
+  document.getElementById("mercado-info").textContent = linhaTotais(totaisCompra(atual)) + "\n" + info;
 }
 
 function mkResItem(it){
@@ -1936,6 +2008,7 @@ function mkResItem(it){
   html += '<div style="display:flex;align-items:center;width:100%;gap:10px;">'
     +'<span class="ri-qty">'+pad2(e.qty)+'</span>'
     +'<div class="ri-nome"><span>'+esc(nm)+'</span>'+(teCortes ? "" : htmlPreco(nm, mercadoSelecionado() || e.mercado));
+  if(venceHoje(e, mercadoSelecionado(), teCortes ? corteNaAba(e, cortes) : "")) html += '<span class="tag-nao-achado tag-vence">vence hoje</span>';
   var na = !!(STATE.mercado[nm] && STATE.mercado[nm].naoTem);
   if(na) html += '<span class="tag-nao-achado">não achado</span>';
   html += '</div>'
@@ -2135,7 +2208,7 @@ function finalizarMercado(){
   });
   confirmar({
     titulo: "Finalizar " + atual + "?",
-    texto: sobra.length + " item(ns) não marcado(s) vão para não achados\nO progresso é salvo na planilha.",
+    texto: sobra.length + " item(ns) não marcado(s) vão para não achados\n" + linhaTotais(totaisCompra(atual)) + "\nO progresso é salvo na planilha.",
     opcoes: [
       { label: "Finalizar mercado", valor: true, estilo: "primario" },
       { label: "Continuar comprando", valor: false }
@@ -2309,6 +2382,7 @@ function abrirFormItem(nome){
   var tags = it ? getTagsItem(it) : ["semanal"];
   document.getElementById("item-semanal").checked = tags.indexOf("semanal") >= 0;
   document.getElementById("item-mensal").checked = tags.indexOf("mensal") >= 0;
+  document.getElementById("item-historico").style.display = nome ? "" : "none";
   document.getElementById("item-overlay").classList.add("open");
 }
 function fecharFormItem(){ document.getElementById("item-overlay").classList.remove("open"); }
@@ -2531,6 +2605,11 @@ function _parseTextoParaLista(txt){
       mercado = MERCADOS.filter(function(x){ return x.toLowerCase() === mm[1].toLowerCase(); })[0];
       esperado = mm[2] ? mm[2].trim() : null;
     }
+    var validade = "";
+    if(esperado){
+      var mv = esperado.match(/\s+at[eé]\s+(\d{1,2}\/\d{1,2})$/i);
+      if(mv){ validade = mv[1]; esperado = esperado.slice(0, mv.index).trim(); }
+    }
     // Remove "(corte)" no final se houver
     var corteMatch = nome.match(/^(.+?)\s*\((.+)\)\s*$/);
     var corte = null;
@@ -2548,11 +2627,13 @@ function _parseTextoParaLista(txt){
       if(nomeCorte) corte = nomeCorte;
       if(nomeCorte && mercado){
         if(!e.ofertas) e.ofertas = {};
-        e.ofertas[corte] = { mercado: mercado, preco: esperado || "" };
+        e.ofertas[corte] = { mercado: mercado, preco: esperado || "", validade: validade };
       }
       if(!repetido){
         if(corte) e.corteEscolhido = corte;
         _aplicarMercado(e, mercado, esperado);
+        delete e.validades;
+        if(mercado && validade){ e.validades = {}; e.validades[mercado] = validade; }
       }
       e.fromImport = true;
       found++;
@@ -3531,6 +3612,7 @@ function finalizarCompra(){
   var texto = feitos.length + " no carrinho (saem da lista)\n"
     + naoEnc.length + " não encontrados (voltam pra Lembrados)\n"
     + pendentes.length + " pendentes (voltam pra Lembrados)"
+    + "\n" + linhaTotais(totaisCompra(""))
     + (daNet.length ? "\n" + daNet.length + " da Internet (ficam em Aguardando Internet)" : "");
   confirmar({
     titulo: "Finalizar compra?",
@@ -3547,6 +3629,7 @@ function finalizarCompra(){
 
 function _executarFinalizacao(feitos, naoEnc, pendentes, pra_inbox, daNet){
 
+  var totais = totaisCompra("");
   var idsComprados = _coletarIdsInboxComprados();
   var itensPraInbox = pra_inbox.map(function(it){
     var nm = itemNome(it);
